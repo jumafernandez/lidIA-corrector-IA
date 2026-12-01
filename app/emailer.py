@@ -53,42 +53,131 @@ def _cursada(course) -> str:
         return ""
 
 
-AVISO = ("Este es un correo automático de LidIA y nadie lee las respuestas. "
-         "Si tenés dudas sobre esta devolución, hablalas con el equipo docente.")
+# Paleta del sitio del laboratorio (css/licdia-visual.css), para que el correo se vea
+# de la misma familia que licdia.unlu.edu.ar.
+_ACENTO = "#0b7f99"
+_CIAN = "#3fd2f2"
+_AMARILLO = "#f5b942"
+_TINTA = "#0e1626"
+_TEXTO = "#3a475c"
+_TENUE = "#66758a"
+_BORDE = "#e3e8ef"
+_FONDO = "#f4f7fb"
+# El muñeco va como PNG y no como el SVG del sitio: casi ningún cliente de correo
+# dibuja SVG. Es decorativo, con alt vacío, y el encabezado se sostiene sin él
+# para quien tenga las imágenes bloqueadas, que es lo habitual en Outlook.
+_MARCA = "https://licdia.unlu.edu.ar/lidia/lidia-marca.png"
+_FUENTE = "-apple-system,'Segoe UI',Roboto,Helvetica,Arial,sans-serif"
 
+AVISO = ("Este es un correo automático de LidIA y nadie lee las respuestas. "
+         "Las dudas se hablan con el equipo docente de la cursada.")
+
+# El correo se maqueta con tablas y estilos en línea porque es lo único que respetan
+# todos los clientes: Outlook ignora buena parte de una hoja de estilos y varios clientes
+# móviles descartan el <style> entero. La hoja de abajo queda nada más que para lo que no
+# se puede escribir en línea: el cuerpo de la devolución llega como HTML ya generado
+# desde Markdown y no hay dónde meterle los atributos uno por uno.
 _ESTILO = """
-body{font-family:-apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif;font-size:15px;
-line-height:1.6;color:#212529;margin:0;padding:24px}
-.caja{max-width:640px;margin:0 auto}
-.enc{border-left:4px solid #0e6b74;padding-left:14px;margin-bottom:22px}
-.enc h1{font-size:17px;margin:0 0 4px;color:#0e6b74}
-.enc p{margin:0;font-size:13px;color:#6c757d}
-.nota{display:inline-block;background:#e3f4f5;color:#0a4d54;border-radius:6px;
-padding:6px 12px;font-weight:700;margin:14px 0}
-.dev{border-top:1px solid #dee2e6;border-bottom:1px solid #dee2e6;padding:18px 0;margin:18px 0}
-.dev h1,.dev h2,.dev h3{font-size:15px;color:#0a4d54;margin:18px 0 6px}
+body{margin:0;padding:0;background:#f4f7fb;
+font-family:-apple-system,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;
+font-size:15px;line-height:1.65;color:#3a475c}
+p{margin:0 0 14px}
+strong{color:#0e1626}
+a{color:#0b7f99}
+.chico{font-size:13px;color:#66758a}
+.nota{display:inline-block;background:#e6f6fa;color:#0b7f99;border:1px solid #bfe8f2;
+border-radius:10px;padding:9px 18px;font-weight:700;font-size:16px;margin:2px 0 16px}
+.dev{border-top:1px solid #e3e8ef;padding-top:18px;margin:18px 0 6px}
+.dev h1,.dev h2,.dev h3{font-size:15px;color:#0b7f99;margin:20px 0 6px}
 .dev p,.dev li{margin:6px 0}
-.pie{font-size:12px;color:#6c757d;margin-top:22px}
-a{color:#0e6b74}
+.dev ul,.dev ol{margin:6px 0;padding-left:22px}
+@media (max-width:620px){.marco{width:100%!important}.pad{padding:26px 22px!important}}
 """
+
+
+def _boton(enlace: str, texto: str) -> str:
+    """Un botón de verdad: tabla con fondo, que es como se hacen en correo."""
+    if not enlace or not texto:
+        return ""
+    return (
+        f'<table role="presentation" cellpadding="0" cellspacing="0" border="0" '
+        f'style="margin:8px 0 6px"><tr><td align="center" bgcolor="{_ACENTO}" '
+        f'style="border-radius:999px"><a href="{enlace}" '
+        f'style="display:inline-block;padding:13px 30px;border-radius:999px;'
+        f'background:{_ACENTO};color:#ffffff;font-weight:700;font-size:15px;'
+        f'text-decoration:none;font-family:{_FUENTE}">{texto}</a></td></tr></table>'
+    )
 
 
 def _armar(asunto: str, encabezado: str, subtitulo: str, cuerpo_txt: str,
            cuerpo_html: str, enlace: str = "", enlace_txt: str = "") -> tuple:
     """Devuelve (asunto, texto, html) con el marco común de todos los correos."""
-    pie_txt = f"\n{'-' * 44}\n{subtitulo}\nLICDIA · Universidad Nacional de Luján\n\n{AVISO}\n"
+    pie_txt = (f"\n{'-' * 44}\n{subtitulo}\nLICDIA · Universidad Nacional de Luján"
+               f"\n\n{AVISO}\n")
     txt = f"{cuerpo_txt}\n"
     if enlace:
         txt += f"\n{enlace_txt}: {enlace}\n"
     txt += pie_txt
 
-    boton = (f'<p><a href="{enlace}">{enlace_txt}</a></p>' if enlace else "")
-    html = (f'<html><head><meta charset="utf-8"><style>{_ESTILO}</style></head><body>'
-            f'<div class="caja">'
-            f'<div class="enc"><h1>{encabezado}</h1><p>{subtitulo}</p></div>'
-            f'{cuerpo_html}{boton}'
-            f'<p class="pie">LICDIA · Universidad Nacional de Luján<br>{AVISO}</p>'
-            f'</div></body></html>')
+    sub = (f'<div style="margin:5px 0 0;font-family:{_FUENTE};font-size:13px;'
+           f'color:{_TENUE}">{subtitulo}</div>' if subtitulo else "")
+    # El pie no repite la dirección: el botón alcanza, y quien reciba el correo en texto
+    # plano la tiene igual en el cuerpo.
+    enlace_pie = ""
+
+    html = f"""<html><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<style>{_ESTILO}</style></head>
+<body style="margin:0;padding:0;background:{_FONDO};font-family:{_FUENTE};
+font-size:15px;line-height:1.65;color:{_TEXTO}">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"
+ style="background:{_FONDO};padding:30px 12px">
+<tr><td align="center">
+<table role="presentation" class="marco" width="600" cellpadding="0" cellspacing="0"
+ border="0" style="width:600px;max-width:600px;background:#ffffff;
+ border:1px solid {_BORDE};border-radius:16px;overflow:hidden">
+
+<tr><td style="background:{_ACENTO};
+ background-image:linear-gradient(100deg,{_TINTA} 0%,{_ACENTO} 70%,{_CIAN} 160%);
+ padding:22px 30px 20px">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"><tr>
+<td align="left" valign="middle">
+<div style="font-family:{_FUENTE};font-size:25px;font-weight:700;color:#ffffff;
+letter-spacing:.3px;line-height:1">Lid<span style="color:{_AMARILLO}">IA</span></div>
+<div style="margin:7px 0 0;font-family:{_FUENTE};font-size:12px;color:#bfe8f2;
+letter-spacing:1.1px;text-transform:uppercase">Entregas y devoluciones</div>
+</td>
+<td align="right" valign="middle" width="64">
+<img src="{_MARCA}" width="58" height="58" alt=""
+ style="display:block;width:58px;height:58px;border:0;outline:none">
+</td></tr></table>
+</td></tr>
+<tr><td style="height:3px;background:{_CIAN};line-height:3px;font-size:0">&nbsp;</td></tr>
+
+<tr><td class="pad" style="padding:30px 34px 4px;font-family:{_FUENTE}">
+<div style="font-family:{_FUENTE};font-size:19px;font-weight:700;color:{_TINTA};
+line-height:1.3">{encabezado}</div>{sub}
+</td></tr>
+
+<tr><td class="pad" style="padding:20px 34px 12px;font-family:{_FUENTE};font-size:15px;
+line-height:1.65;color:{_TEXTO}">
+{cuerpo_html}
+{_boton(enlace, enlace_txt)}
+</td></tr>
+
+<tr><td class="pad" style="padding:8px 34px 30px">
+<div style="border-top:1px solid {_BORDE};padding-top:16px;font-family:{_FUENTE};
+font-size:12px;line-height:1.6;color:{_TENUE}">
+<strong style="color:{_TEXTO}">LICDIA</strong> · Universidad Nacional de Luján<br>
+{AVISO}{enlace_pie}
+</div></td></tr>
+
+</table>
+<div style="font-family:{_FUENTE};font-size:11px;color:#9aa6ad;margin-top:14px">
+Laboratorio de Investigación en Ciencia de Datos e Inteligencia Artificial
+</div>
+</td></tr></table>
+</body></html>"""
     return asunto, txt, html
 
 
@@ -152,36 +241,40 @@ def invitacion(nombre: str, login: str, enlace: str) -> tuple:
            f"Te damos de alta en LidIA, el sistema de entregas y devoluciones del LICDIA.\n\n"
            f"Tu usuario es {login}. La contraseña la elegís vos con este enlace, que sirve una "
            f"sola vez y vence en una semana.\n\n"
-           f"Si no lo usás a tiempo, pedí uno nuevo desde «¿Olvidaste tu contraseña?» "
-           f"en la pantalla de ingreso.")
+           f"Si se te vence, pedí otro con el mismo usuario desde la pantalla de ingreso, "
+           f"en «¿Olvidaste tu contraseña?»: ese camino sirve también para entrar "
+           f"la primera vez.")
     html = (f"<p>{saludo}</p>"
             f"<p>Te damos de alta en <strong>LidIA</strong>, el sistema de entregas y devoluciones "
             f"del LICDIA.</p>"
             f"<p>Tu usuario es <strong>{login}</strong>. La contraseña la elegís vos con este "
             f"enlace, que sirve una sola vez y vence en una semana.</p>"
-            f"<p class=\"chico\">Si no lo usás a tiempo, pedí uno nuevo desde "
-            f"«¿Olvidaste tu contraseña?» en la pantalla de ingreso.</p>")
+            f"<p class=\"chico\">Si se te vence, pedí otro con el mismo usuario desde la "
+            f"pantalla de ingreso, en «¿Olvidaste tu contraseña?»: ese camino sirve "
+            f"también para entrar la primera vez.</p>")
     return _armar("Tu acceso a LidIA", "Bienvenido a LidIA",
-                  "Entregas y devoluciones · LICDIA", txt, html,
+                  "", txt, html,
                   enlace, "Elegir mi contraseña")
 
 
 def recuperacion(nombre: str, login: str, enlace: str) -> tuple:
     """Olvido: alguien pidió volver a entrar y hay que dejarlo elegir una nueva."""
     saludo = f"Hola{', ' + nombre if nombre else ''}:"
+    # El mismo correo sirve para quien olvidó la contraseña y para quien nunca llegó a
+    # ponerse una porque se le venció la invitación: no da por sentado que ya tenía una.
     txt = (f"{saludo}\n\n"
-           f"Alguien pidió restablecer la contraseña de {login} en LidIA. Si fuiste vos, "
-           f"usá este enlace: sirve una sola vez y vence en dos horas.\n\n"
-           f"Si no fuiste vos, ignorá este mensaje. Tu contraseña actual sigue funcionando "
-           f"y nadie más puede usar el enlace.")
+           f"Pediste un enlace para entrar a LidIA con el usuario {login}. Con él elegís tu "
+           f"contraseña; sirve una sola vez y vence en dos horas.\n\n"
+           f"Si no fuiste vos quien lo pidió, ignorá este mensaje: en tu cuenta no cambió "
+           f"nada y nadie más puede usar el enlace.")
     html = (f"<p>{saludo}</p>"
-            f"<p>Alguien pidió restablecer la contraseña de <strong>{login}</strong> en LidIA. "
-            f"Si fuiste vos, usá este enlace: sirve una sola vez y vence en dos horas.</p>"
-            f"<p class=\"chico\">Si no fuiste vos, ignorá este mensaje. Tu contraseña actual "
-            f"sigue funcionando y nadie más puede usar el enlace.</p>")
-    return _armar("Restablecer tu contraseña de LidIA", "Restablecer contraseña",
-                  "Entregas y devoluciones · LICDIA", txt, html,
-                  enlace, "Elegir una contraseña nueva")
+            f"<p>Pediste un enlace para entrar a LidIA con el usuario <strong>{login}</strong>. "
+            f"Con él elegís tu contraseña; sirve una sola vez y vence en dos horas.</p>"
+            f"<p class=\"chico\">Si no fuiste vos quien lo pidió, ignorá este mensaje: en tu "
+            f"cuenta no cambió nada y nadie más puede usar el enlace.</p>")
+    return _armar("Tu enlace para entrar a LidIA", "Elegí tu contraseña",
+                  "", txt, html,
+                  enlace, "Elegir mi contraseña")
 
 
 def enviar(to_addr: str, mensaje: tuple) -> tuple[bool, str]:
