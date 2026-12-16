@@ -12,7 +12,7 @@
     <summary class="muted">Ver el detalle</summary>
     <ul>
       {% for i in datos.filas %}
-      <li>{{ i.created_at|fecha }} hs ·
+      <li>{{ i.created_at|fecha }} hs -
         {{ {'salida': 'salió de la pantalla', 'pantalla': 'salió de la pantalla completa',
             'pegado': 'intentó pegar texto desde otro lado'}.get(i.tipo, i.tipo) }}</li>
       {% endfor %}

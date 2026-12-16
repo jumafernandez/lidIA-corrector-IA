@@ -11,7 +11,7 @@
 {% from "_lidia.html" import lidia %}
 <div class="circuito-guia consejo-suelto">
   {{ lidia('still') }}
-  <p data-leer>{% if c.cursada %}<strong>{{ c.cursada }}</strong> · {% endif %}{{ c.voz }}
+  <p data-leer>{% if c.cursada %}<strong>{{ c.cursada }}</strong> - {% endif %}{{ c.voz }}
     {% if c.url %}<a href="{{ base }}{{ c.url }}">Ir a {{ c.titulo|lower }} →</a>{% endif %}</p>
 </div>
 {% endif %}

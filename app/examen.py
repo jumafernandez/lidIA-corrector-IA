@@ -173,7 +173,7 @@ def resumen(filas) -> dict:
     return {"hay": bool(filas), "salidas": len(salidas), "pegados": len(pegados),
             "pantallas": len(pantallas),
             "segundos": segundos, "caracteres": caracteres,
-            "frase": " · ".join(partes) or "Sin incidentes registrados."}
+            "frase": " - ".join(partes) or "Sin incidentes registrados."}
 
 
 def _dato(fila, clave: str) -> int:

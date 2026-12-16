@@ -15,7 +15,7 @@ queda vinculada a ese curso: los estudiantes que entren por acá van a caer en e
       <label style="font-weight: 400; display: block; padding: 6px 0">
         <input type="radio" name="instancia" value="{{ i.id }}" required style="width: auto; margin-right: 8px">
         {{ i.name }}
-        <span class="muted small">· {{ {'abierto': 'trabajo abierto', 'escrito': 'examen escrito', 'choice': 'multiple choice'}[i.tipo] }}{% if not i.active %} · en borrador{% endif %}</span>
+        <span class="muted small">- {{ {'abierto': 'trabajo abierto', 'escrito': 'examen escrito', 'choice': 'multiple choice'}[i.tipo] }}{% if not i.active %} - en borrador{% endif %}</span>
       </label>
     {% endfor %}
   </section>

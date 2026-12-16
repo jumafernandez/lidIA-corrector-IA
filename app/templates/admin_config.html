@@ -6,7 +6,7 @@
 
 <div class="stats">
   <div class="stat"><b style="font-size:1rem">{{ modelo.model }}</b>
-    <span>{{ 'modelo conectado' if modelo.configured else 'SIN CONECTAR — modo demo' }} · {{ modelo.base_url }}</span></div>
+    <span>{{ 'modelo conectado' if modelo.configured else 'SIN CONECTAR — modo demo' }} - {{ modelo.base_url }}</span></div>
   <div class="stat"><b style="font-size:1rem">{{ 'Sí' if smtp_ok else 'No' }}</b>
     <span>correo saliente (SMTP) configurado</span></div>
 </div>

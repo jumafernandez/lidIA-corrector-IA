@@ -17,7 +17,7 @@
   </span>
   {% endif %}
 </div>
-<p class="muted">{{ owner.full_name }} · {{ course.name }} · {{ assignment.name }} · {{ sub.created_at|fecha }} hs · {% if sub.archivo_ruta %}<a href="{{ base }}/entrega/{{ sub.id }}/archivo">📎 {{ sub.original_filename }}</a>{% if sub.archivo_bytes %} ({{ (sub.archivo_bytes / 1024)|round|int }} KB){% endif %}{% else %}{{ sub.original_filename or 'texto pegado' }}{% endif %} · {{ sub.text_chars }} caracteres{% if sub.truncated %} (texto truncado para el análisis){% endif %}</p>
+<p class="muted">{{ owner.full_name }} - {{ course.name }} - {{ assignment.name }} - {{ sub.created_at|fecha }} hs - {% if sub.archivo_ruta %}<a href="{{ base }}/entrega/{{ sub.id }}/archivo">📎 {{ sub.original_filename }}</a>{% if sub.archivo_bytes %} ({{ (sub.archivo_bytes / 1024)|round|int }} KB){% endif %}{% else %}{{ sub.original_filename or 'texto pegado' }}{% endif %} - {{ sub.text_chars }} caracteres{% if sub.truncated %} (texto truncado para el análisis){% endif %}</p>
 
 {% if sub.sin_propuesta %}
 <div class="flash warn">Esta entrega se hizo <strong>sin adjuntar la propuesta aprobada</strong>, así que

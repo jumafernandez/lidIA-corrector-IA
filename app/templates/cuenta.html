@@ -5,9 +5,9 @@
 <div class="row-between head">
   <div>
     <h1>Tu cuenta</h1>
-    <p class="muted">{{ user.full_name }} · usuario {{ user.login }} ·
+    <p class="muted">{{ user.full_name }} - usuario {{ user.login }} -
       {{ {'admin': 'coordinación', 'docente': 'docente', 'student': 'estudiante'}[user.role] }}
-      {% if user.email %}· {{ user.email }}{% endif %}</p>
+      {% if user.email %}- {{ user.email }}{% endif %}</p>
   </div>
 </div>
 

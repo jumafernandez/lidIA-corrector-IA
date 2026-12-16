@@ -162,5 +162,5 @@ def resumen_legible(resumen: dict) -> str:
     """Una línea para mostrarle al docente qué se leyó."""
     n = len(resumen.get("archivos", []))
     extra = f" (+{resumen['omitidos']} sin leer)" if resumen.get("omitidos") else ""
-    return (f"{resumen.get('repo', '')} · {n} archivo{'s' if n != 1 else ''}"
-            f"{extra} · {resumen.get('caracteres', 0):,} caracteres".replace(",", "."))
+    return (f"{resumen.get('repo', '')} - {n} archivo{'s' if n != 1 else ''}"
+            f"{extra} - {resumen.get('caracteres', 0):,} caracteres".replace(",", "."))

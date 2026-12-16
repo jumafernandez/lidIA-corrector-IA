@@ -16,7 +16,7 @@
       <li data-id="{{ d.id }}">
         <input type="hidden" name="docentes" value="{{ d.id }}">
         <span>{{ d.full_name }}</span>
-        <span class="muted small">{{ d.login }}{{ ' · coordinación' if d.role == 'admin' }}{{ ' · deshabilitado' if not d.active }}</span>
+        <span class="muted small">{{ d.login }}{{ ' - coordinación' if d.role == 'admin' }}{{ ' - deshabilitado' if not d.active }}</span>
         <button type="button" class="quitar" aria-label="Quitar a {{ d.full_name }}">×</button>
       </li>
     {% endfor %}

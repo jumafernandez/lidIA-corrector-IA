@@ -163,7 +163,7 @@
     if (s) partes.push(`${s} salida${s === 1 ? "" : "s"} de la pantalla`);
     if (f) partes.push(`${f} salida${f === 1 ? "" : "s"} de pantalla completa`);
     if (p) partes.push(`${p} intento${p === 1 ? "" : "s"} de pegar`);
-    elContador.textContent = "Registrado en este examen: " + partes.join(" · ");
+    elContador.textContent = "Registrado en este examen: " + partes.join(" - ");
     elContador.hidden = false;
   }
   pintarContador({ salida: +elContador.dataset.salidas, pegado: +elContador.dataset.pegados,

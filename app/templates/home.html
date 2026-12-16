@@ -88,7 +88,7 @@
       <a class="tarjeta" href="{{ base }}/admin/entregas?curso={{ x.c.id }}">
         <strong>{{ x.c.materia }}</strong>
         <span class="pill pill-mini pill-edicion">{{ x.c.periodo }}</span>
-        <span class="muted small">{{ x.n_inst }} instancia{{ 's' if x.n_inst != 1 }} ·
+        <span class="muted small">{{ x.n_inst }} instancia{{ 's' if x.n_inst != 1 }} -
           {{ x.n_est }} estudiante{{ 's' if x.n_est != 1 }}</span>
         {% if x.pendientes %}<span class="pill pill-mini pill-warn">{{ x.pendientes }} por corregir</span>{% endif %}
       </a>

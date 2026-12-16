@@ -1,6 +1,6 @@
 {% extends "base.html" %}
 {% from "_ui.html" import info %}
-{% block title %}Programa · {{ course.materia }}{% endblock %}
+{% block title %}Programa - {{ course.materia }}{% endblock %}
 {% block content %}
 <p class="crumbs"><a href="{{ base }}/admin/cursos/{{ course.id }}">← {{ course.nombre }}</a></p>
 <h1>Programa de la cursada
@@ -17,7 +17,7 @@
   <h2>{{ 'Reemplazar el documento' if course.programa else 'Subir el programa' }}</h2>
   {% if course.programa %}
     <p class="muted small">Cargado{% if course.programa_archivo %} desde <strong>{{ course.programa_archivo }}</strong>{% endif %}
-    · {{ course.programa|length }} caracteres de texto.</p>
+    - {{ course.programa|length }} caracteres de texto.</p>
   {% endif %}
   <input type="file" name="archivo" accept=".pdf,.docx,.txt,.md">
   <p class="muted small">PDF, DOCX, TXT o MD — el programa tal como lo aprobó el Consejo.

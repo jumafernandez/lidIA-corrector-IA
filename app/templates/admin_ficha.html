@@ -4,7 +4,7 @@
 {% block content %}
 <p class="crumbs"><a href="{{ base }}/admin/estudiantes">← Estudiantes</a></p>
 <h1>{{ est.full_name }}{% if not est.active %} <span class="pill pill-mini pill-warn">Cuenta deshabilitada</span>{% endif %}</h1>
-<p class="muted">DNI {{ est.login }} · alta {{ est.created_at|fecha }}</p>
+<p class="muted">DNI {{ est.login }} - alta {{ est.created_at|fecha }}</p>
 
 {% if not (est.email or '').strip() %}
 <div class="flash warn">Sin correo cargado no se le puede mandar el enlace para elegir contraseña,
@@ -29,7 +29,7 @@ así que no va a poder entrar. Cargáselo acá abajo.</div>
       </label>
       <label>Perfil de corrección (optativo)
         {{ info("Ajusta tono y foco de la devolución de Lidia para esta persona: texto libre, todo lo largo que haga falta. El estándar de exigencia es el mismo para todo el grupo. El DNI nunca se envía al modelo.") }}
-        <textarea name="profile" rows="9" placeholder="Orienta el tono y el foco de las devoluciones de Lidia para esta persona. Ej.: viene de sistemas, puede recibir observaciones técnicas duras · perfil no informático, priorizar lo conceptual y sugerir recursos introductorios">{{ est.profile }}</textarea>
+        <textarea name="profile" rows="9" placeholder="Orienta el tono y el foco de las devoluciones de Lidia para esta persona. Ej.: viene de sistemas, puede recibir observaciones técnicas duras - perfil no informático, priorizar lo conceptual y sugerir recursos introductorios">{{ est.profile }}</textarea>
       </label>
 
       <button type="submit" class="btn primary">Guardar</button>

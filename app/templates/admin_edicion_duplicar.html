@@ -35,8 +35,8 @@
         <td><b>{{ a.name }}</b>{% if not a.active %} <span class="pill pill-mini pill-warn">Borrador</span>{% endif %}</td>
         <td class="muted small">{{ {'abierto': 'Trabajo abierto', 'escrito': 'Examen escrito', 'choice': 'Multiple choice'}[a.tipo] }}</td>
         <td class="muted small">
-          {% if a.consigna %}consigna{% endif %}{% if a.rubrica %} · rúbrica{% endif %}{% if a.respuestas %} · clave{% endif %}
-          {% if a.n_items %} · {{ a.n_items }} pregunta{{ 's' if a.n_items != 1 }}{% endif %}
+          {% if a.consigna %}consigna{% endif %}{% if a.rubrica %} - rúbrica{% endif %}{% if a.respuestas %} - clave{% endif %}
+          {% if a.n_items %} - {{ a.n_items }} pregunta{{ 's' if a.n_items != 1 }}{% endif %}
         </td>
       </tr>
     {% else %}
@@ -57,7 +57,7 @@
   {% for d in docentes %}
     <label style="font-weight: 400">
       <input type="checkbox" name="docentes" value="{{ d.id }}" {{ 'checked' if d.id in origen_docentes }} style="width: auto; margin-right: 8px">
-      {{ d.full_name }} <span class="muted small">({{ d.login }}{{ ' · coordinación' if d.role == 'admin' }})</span>
+      {{ d.full_name }} <span class="muted small">({{ d.login }}{{ ' - coordinación' if d.role == 'admin' }})</span>
     </label>
   {% endfor %}
   <p class="muted small">Vienen tildados los de {{ origen.periodo }}. Si el equipo cambió, ajustalo: cada cursada tiene el suyo.</p>

@@ -112,7 +112,7 @@ def _boton(enlace: str, texto: str) -> str:
 def _armar(asunto: str, encabezado: str, subtitulo: str, cuerpo_txt: str,
            cuerpo_html: str, enlace: str = "", enlace_txt: str = "") -> tuple:
     """Devuelve (asunto, texto, html) con el marco común de todos los correos."""
-    pie_txt = (f"\n{'-' * 44}\n{subtitulo}\nLICDIA · Universidad Nacional de Luján"
+    pie_txt = (f"\n{'-' * 44}\n{subtitulo}\nLICDIA - Universidad Nacional de Luján"
                f"\n\n{AVISO}\n")
     txt = f"{cuerpo_txt}\n"
     if enlace:
@@ -168,7 +168,7 @@ line-height:1.65;color:{_TEXTO}">
 <tr><td class="pad" style="padding:8px 34px 30px">
 <div style="border-top:1px solid {_BORDE};padding-top:16px;font-family:{_FUENTE};
 font-size:12px;line-height:1.6;color:{_TENUE}">
-<strong style="color:{_TEXTO}">LICDIA</strong> · Universidad Nacional de Luján<br>
+<strong style="color:{_TEXTO}">LICDIA</strong> - Universidad Nacional de Luján<br>
 {AVISO}{enlace_pie}
 </div></td></tr>
 
@@ -295,7 +295,7 @@ def enviar(to_addr: str, mensaje: tuple) -> tuple[bool, str]:
     destino, real = to_addr, ""
     if d := desvio():
         destino, real = d, to_addr
-        asunto = f"[desviado · era para {real}] {asunto}"
+        asunto = f"[desviado - era para {real}] {asunto}"
         nota = (f"Este correo estaba dirigido a {real} y se desvió acá porque LidIA está "
                 f"en modo de prueba (SMTP_DESVIAR_A).")
         txt = f"*** {nota} ***\n\n{txt}"
@@ -306,7 +306,7 @@ def enviar(to_addr: str, mensaje: tuple) -> tuple[bool, str]:
 
     msg = EmailMessage()
     msg["Subject"] = asunto
-    msg["From"] = f"LidIA · LICDIA <{sender}>"
+    msg["From"] = f"LidIA - LICDIA <{sender}>"
     msg["To"] = destino
     msg["Auto-Submitted"] = "auto-generated"   # que los autorespondedores no contesten
     msg.set_content(txt)

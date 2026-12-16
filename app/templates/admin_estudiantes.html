@@ -45,7 +45,7 @@
         <td>
           {% for d in detalle[e.id] %}
             <span class="pill pill-mini" title="{{ d.name }}: {{ d.n_entregas }} entrega{{ 's' if d.n_entregas != 1 }}">
-              {{ d.name|truncate(28) }} · {{ d.n_entregas }}</span>
+              {{ d.name|truncate(28) }} - {{ d.n_entregas }}</span>
           {% else %}<span class="muted small">sin curso</span>{% endfor %}
         </td>
         <td>

@@ -2,7 +2,7 @@
 {% from "_ui.html" import info %}
 {% from "_circuito.html" import circuito %}
 {% set tipo_nombre = {'abierto': 'Trabajo abierto', 'escrito': 'Examen escrito', 'choice': 'Multiple choice'}[assignment.tipo] %}
-{% block title %}{{ assignment.name }} · {{ course.name }}{% endblock %}
+{% block title %}{{ assignment.name }} - {{ course.name }}{% endblock %}
 {% block content %}
 <p class="crumbs"><a href="{{ base }}/admin/cursos/{{ course.id }}">← {{ course.name }}</a></p>
 <h1>{{ assignment.name }}
@@ -10,12 +10,12 @@
   <span class="pill pill-mini {{ 'pill-ok' if assignment.active else 'pill-warn' }}">{{ 'Activa' if assignment.active else 'Borrador' }}</span></h1>
 {# El enlace decía «nombre y tipo» y detrás también estaban las fechas: nadie iba a buscarlas
    ahí. Y la ventana se muestra acá, que es donde se la busca, aunque se edite en la otra pantalla. #}
-<p class="muted"><a href="{{ base }}/admin/instancias/{{ assignment.id }}/editar">✎ Editar nombre, tipo y fechas</a> ·
+<p class="muted"><a href="{{ base }}/admin/instancias/{{ assignment.id }}/editar">✎ Editar nombre, tipo y fechas</a> -
   {{ n_entregas }} entrega{{ 's' if n_entregas != 1 }} hasta ahora
   {% if assignment.fecha_apertura or assignment.fecha_cierre %}
-  · {% if assignment.fecha_apertura %}abre el {{ assignment.fecha_apertura|fecha_corta }}{% endif %}
+  - {% if assignment.fecha_apertura %}abre el {{ assignment.fecha_apertura|fecha_corta }}{% endif %}
   {%- if assignment.fecha_cierre %}{{ ', ' if assignment.fecha_apertura }}cierra el {{ assignment.fecha_cierre|fecha_corta }}{% endif %}
-  {% else %}· sin fechas de apertura ni cierre{% endif %}</p>
+  {% else %}- sin fechas de apertura ni cierre{% endif %}</p>
 
 <section class="card carga-modelo">
   <div class="row-between">
@@ -164,7 +164,7 @@
       <input type="checkbox" name="active" value="1"
              {{ 'checked' if assignment.active or not n_entregas }} style="width: auto; margin-right: 8px">
       Activa — visible para los estudiantes del curso
-      {% if not cupos.practicas.valor %}<span class="muted small">· entrega única, sin versiones previas</span>{% endif %}
+      {% if not cupos.practicas.valor %}<span class="muted small">- entrega única, sin versiones previas</span>{% endif %}
     </label>
   </section>
 

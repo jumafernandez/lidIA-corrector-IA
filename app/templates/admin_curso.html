@@ -8,7 +8,7 @@
 <h1>{{ course.materia }} <span class="pill pill-edicion">{{ course.periodo }}</span>
   <span class="pill pill-mini {{ 'pill-ok' if course.active else 'pill-warn' }}">{{ 'Cursada abierta' if course.active else 'Cursada cerrada' }}</span></h1>
 <p class="muted"><a href="{{ base }}/admin/cursos/{{ course.id }}/duplicar">⧉ Duplicar esta cursada</a>
-  {% if puede_crear(user) %}· otras cursadas de {{ course.materia }} en <a href="{{ base }}/admin/materias">Materias</a>{% endif %}</p>
+  {% if puede_crear(user) %}- otras cursadas de {{ course.materia }} en <a href="{{ base }}/admin/materias">Materias</a>{% endif %}</p>
 
 {{ circuito(pasos, avance, base) }}
 

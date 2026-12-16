@@ -27,7 +27,7 @@
     <strong>{{ it.c.materia }}</strong>
     <span class="pill pill-mini pill-edicion">{{ it.c.periodo }}</span>
     <span class="muted small">{{ it.n_instancias }} instancia{{ 's' if it.n_instancias != 1 }} de evaluación</span>
-    {% if not it.c.active %}<span class="pill pill-mini">Cursada cerrada · solo consulta</span>{% endif %}
+    {% if not it.c.active %}<span class="pill pill-mini">Cursada cerrada - solo consulta</span>{% endif %}
   </a>
   {% endfor %}
 </div>

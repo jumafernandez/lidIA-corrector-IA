@@ -1,4 +1,4 @@
-"""LidIA — devoluciones formativas con IA. LICDIA · UNLu."""
+"""LidIA — devoluciones formativas con IA. LICDIA - UNLu."""
 import csv
 import difflib
 import html
@@ -1105,7 +1105,7 @@ async def panel_grupo(request: Request, aid: int):
                 vistos.add(fila["id"])
                 companeros.append(fila)
         if errores:
-            return redirect(volver, err=" · ".join(errores))
+            return redirect(volver, err=" - ".join(errores))
         if not companeros:
             # Cargarse a uno mismo se saltea arriba —ya estás en tu propio grupo—, pero si eso
             # era todo lo que escribió, lo que se armaba era un grupo de una persona: decía
@@ -3271,7 +3271,7 @@ def admin_docentes(request: Request):
         return resp
     with get_db() as db:
         rows = db.execute(
-            f"SELECT u.*, (SELECT GROUP_CONCAT(c.name || ' ' || {periodo_sql('ce')}, ' · ') FROM course_teachers ct "
+            f"SELECT u.*, (SELECT GROUP_CONCAT(c.name || ' ' || {periodo_sql('ce')}, ' - ') FROM course_teachers ct "
             " JOIN course_editions ce ON ce.id = ct.edition_id"
             " JOIN courses c ON c.id = ce.course_id"
             " WHERE ct.user_id = u.id) AS cursos "
@@ -3633,7 +3633,7 @@ async def admin_cargar(
         msg += f" Ya existían y se inscribieron: {len(inscriptos)}."
     if ya_estaban:
         msg += f" Ya estaban en el curso: {len(ya_estaban)}."
-    err = " · ".join(errores)
+    err = " - ".join(errores)
     volver = f"/admin/estudiantes?curso={curso_id}"
     if accion != "avisar" or not creados:
         if creados and accion != "avisar":

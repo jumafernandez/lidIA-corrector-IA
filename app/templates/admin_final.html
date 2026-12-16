@@ -14,7 +14,7 @@
 {% endif %}
 {% if sub.archivo_ruta %}
 <p class="muted small">📎 <a href="{{ base }}/entrega/{{ sub.id }}/archivo">Descargar el documento
-  original</a> ({{ sub.original_filename }}{% if sub.archivo_bytes %} · {{ (sub.archivo_bytes / 1024)|round|int }} KB{% endif %})
+  original</a> ({{ sub.original_filename }}{% if sub.archivo_bytes %} - {{ (sub.archivo_bytes / 1024)|round|int }} KB{% endif %})
   — es lo que se entregó, tal cual. Lo que Lidia leyó es el texto extraído de ahí.</p>
 {% endif %}
 {% if fotos %}
@@ -67,8 +67,8 @@ y no evaluó la coherencia con lo propuesto: ese criterio lo tenés que mirar vo
 
 {{ tira_niveles(niveles) }}
 
-<p class="muted">{{ course.name }} · {{ assignment.name }} · {{ sub.created_at|fecha }} hs · {{ sub.original_filename or 'texto pegado' }} · {{ sub.text_chars }} caracteres
-  {% if owner.email %} · al validar se notifica a {{ owner.email }}{% if not smtp_ok %} <em>(SMTP sin configurar: quedará solo en la app)</em>{% endif %}{% endif %}</p>
+<p class="muted">{{ course.name }} - {{ assignment.name }} - {{ sub.created_at|fecha }} hs - {{ sub.original_filename or 'texto pegado' }} - {{ sub.text_chars }} caracteres
+  {% if owner.email %} - al validar se notifica a {{ owner.email }}{% if not smtp_ok %} <em>(SMTP sin configurar: quedará solo en la app)</em>{% endif %}{% endif %}</p>
 {% if embargo %}
 <div class="flash warn">Este examen cierra el <strong>{{ publica_el|fecha_corta }}</strong>. Lo que valides queda guardado,
   pero el estudiante lo ve recién al cierre; el correo y la nota al campus se mandan después.</div>

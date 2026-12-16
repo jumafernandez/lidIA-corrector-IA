@@ -4,12 +4,12 @@
 {% set global_ = course is none %}
 {% set tipo_actual = assignment.tipo if editando else 'abierto' %}
 {% set bloqueado = editando and assignment.active %}
-{% block title %}{{ 'Definición · ' ~ assignment.name if editando else 'Nueva instancia' }}{% endblock %}
+{% block title %}{{ 'Definición - ' ~ assignment.name if editando else 'Nueva instancia' }}{% endblock %}
 {% block content %}
 <p class="crumbs"><a href="{{ base }}{{ '/admin/instancias/' ~ assignment.id if editando else ('/admin/instancias' if global_ else '/admin/cursos/' ~ course.id) }}">←
   {{ assignment.name if editando else ('Instancias' if global_ else course.name) }}</a></p>
 <h1>{{ 'Definición de la instancia' if editando else 'Nueva instancia de evaluación' }}</h1>
-{% if not global_ %}<p class="muted">{{ course.name }}{% if editando %} · paso 1 de 2: qué es y cómo se entrega{% endif %}</p>{% endif %}
+{% if not global_ %}<p class="muted">{{ course.name }}{% if editando %} - paso 1 de 2: qué es y cómo se entrega{% endif %}</p>{% endif %}
 
 <section class="card">
   <form method="post" action="{{ base }}{{ '/admin/instancias/' ~ assignment.id ~ '/editar' if editando else ('/admin/instancias/crear' if global_ else '/admin/cursos/' ~ course.id ~ '/instancias') }}">
@@ -22,7 +22,7 @@
     {% endif %}
     <label>Nombre
       <input name="name" required {{ 'autofocus' if not global_ }} value="{{ assignment.name if editando else '' }}"
-             placeholder="Ej.: TP1: agentes de búsqueda · Parcial 1 · Trabajo Final">
+             placeholder="Ej.: TP1: agentes de búsqueda - Parcial 1 - Trabajo Final">
     </label>
 
     <p style="margin-bottom: 4px"><strong>Tipo de evaluación</strong></p>
@@ -64,7 +64,7 @@
       <input type="checkbox" name="pide_propuesta" value="1" id="chk-propuesta"
              {{ 'checked' if editando and assignment.pide_propuesta }} style="width: auto; margin-right: 8px">
       Se corrige contra una propuesta aprobada
-      <span class="muted small" id="solo-abierto" hidden>· solo en trabajos abiertos</span>
+      <span class="muted small" id="solo-abierto" hidden>- solo en trabajos abiertos</span>
       {{ info("El estudiantado adjunta su propuesta ya aprobada junto con el trabajo, y Lidia evalúa la
       coherencia entre lo que propuso y lo que entregó. Si no la adjunta se le avisa antes de entregar,
       la corrección se hace igual y la entrega queda marcada.") }}
@@ -89,7 +89,7 @@
       <input type="checkbox" name="pide_repo" value="1" id="chk-repo"
              {{ 'checked' if editando and assignment.pide_repo }} style="width: auto; margin-right: 8px">
       Se entrega con un repositorio de código
-      <span class="muted small" id="repo-solo-abierto" hidden>· solo en trabajos abiertos</span>
+      <span class="muted small" id="repo-solo-abierto" hidden>- solo en trabajos abiertos</span>
       {{ info("El estudiantado declara el enlace a su repositorio al entregar, y Lidia lee el código y la
       documentación para corregir contra lo que el trabajo efectivamente hace, no solo contra lo que el
       informe dice que hace. Se leen repositorios públicos de GitHub o GitLab; queda registrado qué
@@ -103,7 +103,7 @@
       <input type="checkbox" name="en_plataforma" value="1" id="chk-plataforma"
              {{ 'checked' if editando and assignment.en_plataforma }} style="width: auto; margin-right: 8px">
       Se rinde en la plataforma
-      <span class="muted small" id="plataforma-solo-examen" hidden>· solo en examen escrito y multiple choice</span>
+      <span class="muted small" id="plataforma-solo-examen" hidden>- solo en examen escrito y multiple choice</span>
       {{ info("El estudiantado rinde acá adentro: entra a un espacio con las preguntas, el reloj a la
       vista y lo que escribe guardado en el servidor mientras trabaja. Si se corta la luz o cierra la
       pestaña, vuelve a entrar y sigue donde estaba; al vencer la hora se entrega lo que haya guardado.

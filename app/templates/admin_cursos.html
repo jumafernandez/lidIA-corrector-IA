@@ -26,7 +26,7 @@ Los estudiantes, los docentes y las instancias son propios de cada cursada.</p>
       {% for r in g.cursadas %}
       <tr>
         <td><a href="{{ base }}/admin/cursos/{{ r.c.id }}"><b>{{ r.c.periodo }}</b></a></td>
-        <td class="muted small">{% for d in r.docentes %}{{ d.full_name }}{{ ' · ' if not loop.last }}{% else %}—{% endfor %}</td>
+        <td class="muted small">{% for d in r.docentes %}{{ d.full_name }}{{ ' - ' if not loop.last }}{% else %}—{% endfor %}</td>
         <td>{{ r.n_inst }}</td>
         <td>{{ r.n_est }}</td>
         <td>{% if r.pendientes %}<span class="pill pill-mini pill-warn">{{ r.pendientes }}</span>{% else %}—{% endif %}</td>

@@ -6,7 +6,7 @@
 <h1>{{ doc.full_name }}
   {% if doc.role == 'admin' %}<span class="pill pill-mini">Coordinación</span>{% endif %}
   <span class="pill pill-mini {{ 'pill-ok' if doc.active else 'pill-warn' }}">{{ 'Habilitado' if doc.active else 'Deshabilitado' }}</span></h1>
-<p class="muted">Usuario {{ doc.login }} · alta {{ doc.created_at|fecha }}</p>
+<p class="muted">Usuario {{ doc.login }} - alta {{ doc.created_at|fecha }}</p>
 
 {% if not (doc.email or '').strip() %}
 <div class="flash warn">Sin correo cargado no se le puede mandar el enlace para elegir contraseña,

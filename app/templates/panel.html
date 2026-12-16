@@ -1,7 +1,7 @@
 {% extends "base.html" %}
 {% from "_ui.html" import info %}
 {% from "_lidia.html" import lidia %}
-{% block title %}{{ assignment.name }} · {{ course.name }}{% endblock %}
+{% block title %}{{ assignment.name }} - {{ course.name }}{% endblock %}
 {% block content %}
 {# Sin versiones mejorables, la única entrega ES la definitiva: se sube directo y no hay
    nada que marcar después. Es lo que corresponde a un parcial, y lo decide el cupo de la
@@ -42,7 +42,7 @@
 <section class="card">
   <div class="row-between">
     <h2>Preguntas</h2>
-    <span class="pill pill-mini">{{ items|length }} pregunta{{ 's' if items|length != 1 }} · {{ puntaje_total|round(2)|int if puntaje_total == puntaje_total|round(0) else puntaje_total }} puntos</span>
+    <span class="pill pill-mini">{{ items|length }} pregunta{{ 's' if items|length != 1 }} - {{ puntaje_total|round(2)|int if puntaje_total == puntaje_total|round(0) else puntaje_total }} puntos</span>
   </div>
   <ol class="preguntas">
     {% for it in items %}
@@ -80,7 +80,7 @@
 <section class="card">
   <div class="row-between">
     <h2>Preguntas</h2>
-    <span class="pill pill-mini">{{ items|length }} pregunta{{ 's' if items|length != 1 }} · {{ puntaje_total|round(2)|int if puntaje_total == puntaje_total|round(0) else puntaje_total }} puntos</span>
+    <span class="pill pill-mini">{{ items|length }} pregunta{{ 's' if items|length != 1 }} - {{ puntaje_total|round(2)|int if puntaje_total == puntaje_total|round(0) else puntaje_total }} puntos</span>
   </div>
   <p class="muted">Las vas a ver al comenzar el examen, en la pantalla donde se rinde. Hasta entonces, acá está la consigna.</p>
 </section>
@@ -234,7 +234,7 @@
         catch (e) { return; }   // navegador viejo: queda lo que eligió en el campo, sin lista
         lista.innerHTML = ""; lista.hidden = hojas.length === 0;
         hojas.forEach((a, i) => {
-          const li = document.createElement("li"); li.textContent = `Hoja ${i + 1} · ${a.name} `;
+          const li = document.createElement("li"); li.textContent = `Hoja ${i + 1} - ${a.name} `;
           const q = document.createElement("button"); q.type = "button"; q.className = "btn small ghost"; q.textContent = "Quitar";
           q.addEventListener("click", () => { hojas.splice(i, 1); pintar(); });
           li.appendChild(q); lista.appendChild(li);
@@ -290,8 +290,8 @@
       <p class="muted">Es la versión que ya presentaste, la que decidas dar por buena. No se
       vuelve a corregir: va con la devolución que ya leíste, y la revisa y la valida el equipo docente.</p>
       <p>Última versión presentada: <strong>{{ ultima.created_at|fecha }} hs</strong>
-        {% if ultima.original_filename %}· {{ ultima.original_filename }}{% endif %}
-        · <a href="{{ base }}/entrega/{{ ultima.id }}">ver su devolución</a></p>
+        {% if ultima.original_filename %}- {{ ultima.original_filename }}{% endif %}
+        - <a href="{{ base }}/entrega/{{ ultima.id }}">ver su devolución</a></p>
       <form method="post" action="{{ base }}/entrega/{{ ultima.id }}/final"
             data-confirm="Vas a presentar esa versión como entrega definitiva, con la devolución que ya tiene. Es tu entrega final. ¿Confirmás?">
         <button type="submit" class="btn accent">Marcar esa versión como definitiva</button>
@@ -317,7 +317,7 @@
       <tr>
         <td>{{ e.created_at|fecha }}</td>
         <td>{{ 'Definitiva' if e.kind == 'final' else 'Mejorable' }}</td>
-        <td>{{ e.original_filename or 'texto pegado' }}{% if e.autor and e.autor != user.full_name %} <span class="muted small">· {{ e.autor|nombre_pila }}</span>{% endif %}</td>
+        <td>{{ e.original_filename or 'texto pegado' }}{% if e.autor and e.autor != user.full_name %} <span class="muted small">- {{ e.autor|nombre_pila }}</span>{% endif %}</td>
         <td><span class="pill pill-mini {{ 'pill-warn' if (embargo and e.kind == 'final') else ('pill-ok' if e.status in ('ok','aprobada') else 'pill-warn') }}">
           {{ 'Entregada' if (embargo and e.kind == 'final') else {'ok':'Con devolución','pendiente':'En revisión','aprobada':'Devolución publicada','reabierta':'Reabierta','error':'Error'}[e.status] }}</span></td>
         <td><a href="{{ base }}/entrega/{{ e.id }}">Ver</a></td>

@@ -1,13 +1,13 @@
 {% extends "base.html" %}
 {% from "_lidia.html" import lidia %}
-{% block title %}Revisá la lectura · {{ assignment.name }}{% endblock %}
+{% block title %}Revisá la lectura - {{ assignment.name }}{% endblock %}
 {% block content %}
 <p class="crumbs"><a href="{{ base }}/panel/instancia/{{ assignment.id }}">← {{ assignment.name }}</a></p>
 <div class="hero">
   {{ lidia('greet') }}
   <div>
     <h1>Esto es lo que leí</h1>
-    <p class="muted">{{ course.name }} · {{ assignment.name }} · {{ n_fotos }} hoja{{ 's' if n_fotos != 1 }}.
+    <p class="muted">{{ course.name }} - {{ assignment.name }} - {{ n_fotos }} hoja{{ 's' if n_fotos != 1 }}.
     Compará cada hoja con su lectura: <strong>todavía no se registró nada</strong>.</p>
   </div>
 </div>

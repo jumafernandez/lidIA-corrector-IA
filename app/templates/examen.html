@@ -1,6 +1,6 @@
 {% extends "base.html" %}
 {% from "_ui.html" import info %}
-{% block title %}{{ assignment.name }} · rindiendo{% endblock %}
+{% block title %}{{ assignment.name }} - rindiendo{% endblock %}
 {% block content %}
 {# La pantalla del examen es deliberadamente sobria: sin barra de formato, sin menús, sin
    nada que invite a irse. Lo único fijo arriba es el reloj y el estado del guardado, que
@@ -14,8 +14,8 @@
   <div class="examen-cab-fila">
     <div>
       <h1>{{ assignment.name }}</h1>
-      <p class="muted small">{{ course.materia }} · {{ items|length }} pregunta{{ 's' if items|length != 1 }}
-        · {{ puntaje_total|round(2)|int if puntaje_total == puntaje_total|round(0) else puntaje_total }} puntos</p>
+      <p class="muted small">{{ course.materia }} - {{ items|length }} pregunta{{ 's' if items|length != 1 }}
+        - {{ puntaje_total|round(2)|int if puntaje_total == puntaje_total|round(0) else puntaje_total }} puntos</p>
     </div>
     <div class="examen-estado">
       {% if cierre %}<span class="reloj" id="reloj" title="Tiempo restante">—</span>{% endif %}

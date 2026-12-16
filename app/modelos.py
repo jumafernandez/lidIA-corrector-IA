@@ -326,7 +326,7 @@ def plantilla_docx(tipo: str) -> bytes:
         raise FormatoInvalido(f"Tipo de instancia desconocido: {tipo}.")
 
     doc = Document()
-    doc.add_heading(f"Plantilla de {NOMBRE_TIPO[tipo]} · LidIA", level=0)
+    doc.add_heading(f"Plantilla de {NOMBRE_TIPO[tipo]} - LidIA", level=0)
     intro = doc.add_paragraph(
         "Completá cada sección debajo de su título y borrá estas instrucciones si querés. "
         "Los títulos en mayúsculas son los que el sistema busca para separar el documento: "
@@ -356,7 +356,7 @@ def plantilla_txt(tipo: str) -> str:
     """La misma plantilla en texto plano, para quien no usa Word."""
     if tipo not in SECCIONES:
         raise FormatoInvalido(f"Tipo de instancia desconocido: {tipo}.")
-    lineas = [f"PLANTILLA DE {NOMBRE_TIPO[tipo].upper()} · LidIA",
+    lineas = [f"PLANTILLA DE {NOMBRE_TIPO[tipo].upper()} - LidIA",
               "=" * (len(NOMBRE_TIPO[tipo]) + 22), "",
               "Completá cada sección debajo de su título. Los títulos en mayúsculas son los",
               "que el sistema busca para separar el documento: no los borres ni los renombres.",

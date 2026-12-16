@@ -1,6 +1,6 @@
 {% extends "base.html" %}
 {% from "_ui.html" import info %}
-{% block title %}Verificar la lectura · {{ alumno.full_name }}{% endblock %}
+{% block title %}Verificar la lectura - {{ alumno.full_name }}{% endblock %}
 {% block content %}
 <p class="crumbs"><a href="{{ base }}/admin/instancias/{{ assignment.id }}/papel">← Cargar otro examen</a></p>
 <h1>Verificá la lectura
@@ -8,7 +8,7 @@
   estudiante, vos sí podés editarlo: sos quien tiene el papel delante y puede resolver una palabra
   dudosa. Corregí lo que haga falta antes de registrar.") }}
 </h1>
-<p class="muted">{{ alumno.full_name }} ({{ alumno.login }}) · {{ assignment.name }} ·
+<p class="muted">{{ alumno.full_name }} ({{ alumno.login }}) - {{ assignment.name }} -
   {{ n_fotos }} foto{{ 's' if n_fotos != 1 }}</p>
 
 <form method="post" action="{{ base }}/admin/instancias/{{ assignment.id }}/papel/registrar"

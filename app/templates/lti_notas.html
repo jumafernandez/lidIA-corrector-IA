@@ -1,6 +1,6 @@
 {% extends "base.html" %}
 {% from "_ui.html" import info %}
-{% block title %}Notas en el campus · {{ assignment.name }}{% endblock %}
+{% block title %}Notas en el campus - {{ assignment.name }}{% endblock %}
 {% block content %}
 <p class="crumbs"><a href="{{ base }}/admin/instancias/{{ assignment.id }}">← {{ assignment.name }}</a></p>
 <h1>Notas en el campus
@@ -9,7 +9,7 @@
   Moodle: cuando una nota se edita a mano en el libro, Moodle la marca como anulada y desde entonces
   ignora lo que mande la actividad.") }}
 </h1>
-<p class="muted">{{ course.nombre }} · {{ assignment.name }}</p>
+<p class="muted">{{ course.nombre }} - {{ assignment.name }}</p>
 
 {% if err %}<div class="flash bad">{{ err }}</div>{% endif %}
 
@@ -84,7 +84,7 @@
 {% if iguales %}
 <section class="card">
   <h2>Coinciden ({{ iguales|length }})</h2>
-  <p>{% for f in iguales %}<span class="pill pill-mini pill-ok">{{ f.nombre }} · {{ '%g' % f.aca }}</span> {% endfor %}</p>
+  <p>{% for f in iguales %}<span class="pill pill-mini pill-ok">{{ f.nombre }} - {{ '%g' % f.aca }}</span> {% endfor %}</p>
 </section>
 {% endif %}
 
