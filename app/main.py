@@ -604,10 +604,14 @@ def login(request: Request, login_id: str = Form(...), password: str = Form(...)
     # Si entró con su contraseña, es que tiene una. Se anota la primera vez y nunca más:
     # así el enlace que se le mande después dice «restablecer» y no «bienvenido», sin
     # depender de que quede rastro de sesiones viejas.
-    if not (row["clave_fijada_at"] if "clave_fijada_at" in row.keys() else "").strip():
-        with get_db() as db:
+    ahora = utcnow()
+    with get_db() as db:
+        if not (row["clave_fijada_at"] if "clave_fijada_at" in row.keys() else "").strip():
             db.execute("UPDATE users SET clave_fijada_at = ? WHERE id = ? AND TRIM(clave_fijada_at) = ''",
-                       (utcnow(), row["id"]))
+                       (ahora, row["id"]))
+        # Y queda anotado este ingreso, que es lo que mira el equipo docente para saber
+        # quién todavía no entró. Pisa al anterior: acá no se lleva historial de sesiones.
+        db.execute("UPDATE users SET ultimo_ingreso = ? WHERE id = ?", (ahora, row["id"]))
     token = auth.create_session(row["id"])
     resp = redirect("/")
     resp.set_cookie(
@@ -3501,9 +3505,19 @@ def admin_estudiantes(request: Request, curso: str | None = None):
             ).fetchall()
     with get_db() as db:
         aviso = _consejo(db, user, "estudiantes")
+
+    def _puesto(fila, campo):
+        valor = fila[campo] if campo in fila.keys() else ""
+        return bool((valor or "").strip())
+
+    resumen = {
+        "total": len(students),
+        "activaron": sum(1 for s in students if _puesto(s, "clave_fijada_at")),
+        "entraron": sum(1 for s in students if _puesto(s, "ultimo_ingreso")),
+    }
     return render(
         request, "admin_estudiantes.html", rows=students, detalle=detalle,
-        cursos=cursos, curso_f=curso, aviso=aviso,
+        cursos=cursos, curso_f=curso, aviso=aviso, resumen=resumen,
     )
 
 

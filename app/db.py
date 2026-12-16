@@ -633,6 +633,20 @@ def init_db():
             db.execute("ALTER TABLE submissions ADD COLUMN fotos TEXT NOT NULL DEFAULT ''")
             db.execute("ALTER TABLE submissions ADD COLUMN texto_original TEXT NOT NULL DEFAULT ''")
 
+        cols = {r["name"] for r in db.execute("PRAGMA table_info(users)")}
+        if "ultimo_ingreso" not in cols:
+            # 031 — Cuándo entró por última vez. No alcanzaba con mirar `sessions`: esa fila
+            # se borra al cerrar sesión, así que quien se desloguea figuraría como si nunca
+            # hubiera entrado. El equipo docente necesita saber a quién le falta asomarse
+            # para poder insistirle, sobre todo en los días que siguen al alta.
+            db.execute("ALTER TABLE users ADD COLUMN ultimo_ingreso TEXT NOT NULL DEFAULT ''")
+            # Arranque del dato con lo que ya hay: la sesión más nueva de cada persona. No
+            # es el ingreso exacto de quien después cerró sesión, pero evita que todo el
+            # mundo aparezca como «sin entrar» el día que se estrena la columna.
+            db.execute(
+                "UPDATE users SET ultimo_ingreso = COALESCE("
+                " (SELECT MAX(s.created_at) FROM sessions s WHERE s.user_id = users.id), '')")
+
         # Relleno para las cuentas que ya existían, donde no hay registro de cuándo se
         # fijó la contraseña. Se usa la evidencia de que la persona entró alguna vez:
         # haber usado un enlace, tener sesión, o haber entregado algo. Quien no tiene

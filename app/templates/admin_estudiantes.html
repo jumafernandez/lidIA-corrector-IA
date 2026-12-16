@@ -29,8 +29,13 @@
 {% endif %}
 
 <section class="card">
+  {% if resumen and resumen.total %}
+  <p class="muted small">{{ resumen.activaron }} de {{ resumen.total }} activaron su cuenta
+    {%- if resumen.entraron != resumen.activaron %}, {{ resumen.entraron }} entraron alguna vez{% endif %}.
+    {%- if resumen.activaron < resumen.total %} Faltan {{ resumen.total - resumen.activaron }}: el enlace del correo de alta vence a la semana, y después lo piden de nuevo desde «¿Olvidaste tu contraseña?».{% endif %}</p>
+  {% endif %}
   <table>
-    <thead><tr><th>DNI</th><th>Nombre</th><th>Correo</th><th>Cursos {{ info("El número es la cantidad de entregas en ese curso.") }}</th><th>Estado {{ info("Deshabilitar no borra nada: el estudiante sigue viendo su historial, con un aviso amable para regularizar lo administrativo. El texto del aviso se edita en Configuración.") }}</th><th></th></tr></thead>
+    <thead><tr><th>DNI</th><th>Nombre</th><th>Correo</th><th>Cursos {{ info("El número es la cantidad de entregas en ese curso.") }}</th><th>Acceso {{ info("Cuándo eligió su contraseña y cuándo entró por última vez. Sirve para saber a quién le falta activar la cuenta.") }}</th><th>Estado {{ info("Deshabilitar no borra nada: el estudiante sigue viendo su historial, con un aviso amable para regularizar lo administrativo. El texto del aviso se edita en Configuración.") }}</th><th></th></tr></thead>
     <tbody>
     {% for e in rows %}
       <tr>
@@ -43,6 +48,15 @@
               {{ d.name|truncate(28) }} · {{ d.n_entregas }}</span>
           {% else %}<span class="muted small">sin curso</span>{% endfor %}
         </td>
+        <td>
+          {% if not e.clave_fijada_at|trim %}
+            <span class="pill pill-mini pill-warn">Sin activar</span>
+          {% elif e.ultimo_ingreso|trim %}
+            <span class="muted small">entró el {{ e.ultimo_ingreso|fecha }} hs</span>
+          {% else %}
+            <span class="muted small">activó la cuenta, sin entrar todavía</span>
+          {% endif %}
+        </td>
         <td>{% if not e.active %}<span class="pill pill-mini pill-warn">Cuenta deshabilitada</span>{% else %}<span class="muted small">—</span>{% endif %}</td>
         <td class="acciones">
           <a class="btn small" href="{{ base }}/admin/estudiantes/{{ e.id }}">Ficha</a>
@@ -54,7 +68,7 @@
         </td>
       </tr>
     {% else %}
-      <tr><td colspan="6" class="muted">Todavía no hay estudiantes cargados.</td></tr>
+      <tr><td colspan="7" class="muted">Todavía no hay estudiantes cargados.</td></tr>
     {% endfor %}
     </tbody>
   </table>
