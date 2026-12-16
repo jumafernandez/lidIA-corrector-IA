@@ -20,28 +20,24 @@
     <nav>
       {% if user %}
         {% if user.role in ('admin', 'docente') %}
+          {# El menú lista destinos, no acciones. Crear una cursada, una instancia o un
+             estudiante, importar un listado y administrar materias son tareas de puesta a
+             punto, que se hacen una vez por cursada y ya tienen su botón en la pantalla que
+             les corresponde: tenerlas también acá ponía cinco accesos de configuración al
+             mismo nivel que el trabajo de todos los días. Entregas, que es ese trabajo, vivía
+             adentro del desplegable de Estudiantes y quedaba a tres saltos. #}
           <details class="nav-menu">
             <summary>Cursos</summary>
             <div class="nav-panel">
               <a href="{{ base }}/admin/cursos">Todas las cursadas</a>
               <a href="{{ base }}/admin/instancias">Instancias de evaluación</a>
-              {% if puede_crear(user) %}<a href="{{ base }}/admin/materias">Materias</a>{% endif %}
-              {% if puede_crear(user) %}<a href="{{ base }}/admin/cursos/nuevo">+ Nueva cursada</a>{% endif %}
-              <a href="{{ base }}/admin/instancias/nueva">+ Nueva instancia</a>
             </div>
           </details>
+          <a href="{{ base }}/admin/entregas">Entregas</a>
+          <a href="{{ base }}/admin/estudiantes">Estudiantes</a>
           {% if user.role == 'admin' %}
             <a href="{{ base }}/admin/docentes">Docentes</a>
           {% endif %}
-          <details class="nav-menu">
-            <summary>Estudiantes</summary>
-            <div class="nav-panel">
-              <a href="{{ base }}/admin/estudiantes">Todos los estudiantes</a>
-              <a href="{{ base }}/admin/entregas">Entregas</a>
-              <a href="{{ base }}/admin/estudiantes/nuevo">+ Nuevo estudiante</a>
-              <a href="{{ base }}/admin/estudiantes/importar">Importar listado</a>
-            </div>
-          </details>
         {% else %}
           <a href="{{ base }}/panel">Mi espacio</a>
         {% endif %}
