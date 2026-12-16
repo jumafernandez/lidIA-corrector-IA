@@ -62,7 +62,7 @@
         <td class="muted small">{{ a.materia }} {{ a.periodo }}</td>
         <td>{{ a.fecha_cierre|fecha_corta }}</td>
         <td>{{ a.entregaron }} de {{ a.inscriptos }}</td>
-        <td><a class="btn small" href="{{ base }}/admin/instancias/{{ a.id }}">Ficha</a></td>
+        <td><a class="btn small primary" href="{{ base }}/admin/entregas?instancia={{ a.id }}">Entregas</a></td>
       </tr>
     {% endfor %}
     </tbody>
@@ -82,7 +82,10 @@
   {% if cursadas %}
   <div class="tarjetas">
     {% for x in cursadas %}
-      <a class="tarjeta" href="{{ base }}/admin/cursos/{{ x.c.id }}">
+      {# La tarjeta lleva a las entregas de la cursada y no a su ficha: configurar es algo
+         que se hace una vez, y mirar lo que entregaron, todos los días. La ficha sigue a un
+         clic desde Cursos, y desde el pie de esta misma pantalla de entregas. #}
+      <a class="tarjeta" href="{{ base }}/admin/entregas?curso={{ x.c.id }}">
         <strong>{{ x.c.materia }}</strong>
         <span class="pill pill-mini pill-edicion">{{ x.c.periodo }}</span>
         <span class="muted small">{{ x.n_inst }} instancia{{ 's' if x.n_inst != 1 }} ·

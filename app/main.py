@@ -2044,14 +2044,24 @@ def pregunta(request: Request, sid: int, question: str = Form(...)):
 # ---------------------------------------------------------------- staff: entregas
 
 @app.get("/admin/entregas", response_class=HTMLResponse)
-def admin_entregas(request: Request, curso: str | None = None):
+def admin_entregas(request: Request, curso: str | None = None, instancia: str | None = None):
     user, resp = _require(request, *STAFF)
     if resp:
         return resp
     curso = _curso_param(curso)
+    instancia = _curso_param(instancia)
     with get_db() as db:
         cursos = staff_editions(db, user)
         ids = _scope_ids(db, user)
+        # Filtrar por instancia es lo que se quiere desde el panel de inicio: ahí se ve
+        # «entregaron 3 de 29» y lo que sigue es mirar esas tres. La cursada se deduce de
+        # la instancia, así los totales de inscriptos son los suyos y no los de todo el
+        # alcance de quien mira.
+        asignacion = get_assignment(db, instancia) if instancia is not None else None
+        if asignacion is not None:
+            curso = asignacion["edition_id"]
+        else:
+            instancia = None
         if curso is not None and not can_access_edition(db, user, curso):
             return redirect("/admin/entregas")
         where, params = [], []
@@ -2062,6 +2072,9 @@ def admin_entregas(request: Request, curso: str | None = None):
         if curso is not None:
             where.append("a.edition_id = ?")
             params.append(curso)
+        if instancia is not None:
+            where.append("a.id = ?")
+            params.append(instancia)
         where_sql = (" WHERE " + " AND ".join(where)) if where else ""
         rows = db.execute(
             f"SELECT s.*, u.full_name, u.login, a.name AS instancia, c.name || ' ' || {periodo_sql('ce')} AS course_name "
@@ -2096,7 +2109,7 @@ def admin_entregas(request: Request, curso: str | None = None):
     with get_db() as db:
         aviso = _consejo(db, user, "entregas")
     return render(request, "admin_entregas.html", rows=rows, stats=stats, cursos=cursos,
-                  curso_f=curso, aviso=aviso)
+                  curso_f=curso, instancia_f=instancia, asignacion=asignacion, aviso=aviso)
 
 
 @app.get("/admin/final/{sid}", response_class=HTMLResponse)

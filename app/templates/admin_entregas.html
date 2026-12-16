@@ -3,9 +3,9 @@
 {% from "_consejo.html" import consejo %}
 {% block content %}
 <div class="row-between head">
-  <h1>Entregas</h1>
+  <h1>Entregas{% if asignacion %} de «{{ asignacion.name }}»{% endif %}</h1>
 {{ consejo(aviso, base) }}
-  {% if cursos|length > 1 %}
+  {% if cursos|length > 1 and not asignacion %}
   <form method="get" action="{{ base }}/admin/entregas" class="inline toolbar">
     <select name="curso" onchange="this.form.submit()">
       <option value="">Todos los cursos</option>
@@ -16,6 +16,13 @@
   </form>
   {% endif %}
 </div>
+{% if asignacion %}
+<p class="muted small">Solo las entregas de esta instancia.
+  <a href="{{ base }}/admin/entregas{{ '?curso=' ~ curso_f if curso_f }}">Ver todas</a> ·
+  <a href="{{ base }}/admin/instancias/{{ asignacion.id }}">configurar la instancia</a></p>
+{% elif curso_f %}
+<p class="muted small"><a href="{{ base }}/admin/cursos/{{ curso_f }}">Configurar la cursada</a></p>
+{% endif %}
 <div class="stats">
   <div class="stat"><b>{{ stats.activos }}</b><span>estudiantes habilitados</span></div>
   <div class="stat"><b>{{ stats.estudiantes - stats.activos }}</b><span>deshabilitados</span></div>
