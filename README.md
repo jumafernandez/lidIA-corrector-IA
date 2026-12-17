@@ -150,7 +150,7 @@ Se instala con `systemctl enable --now lidia-avisos.timer`. `Persistent=true` re
 LidIA manda tres cosas distintas, y las tres dependen de que haya SMTP configurado (ver `.env.example`):
 
 * **La devolución definitiva al estudiante**, cuando el equipo docente la aprueba.
-* **El recordatorio de un vencimiento al estudiante** que todavía no presentó la definitiva, a las 7 de la mañana y una sola vez por cierre. El equipo docente elige en cada instancia con cuántos días de anticipación sale, o que no salga; y cada estudiante puede apagar los suyos en «Tu cuenta». Las instancias nuevas lo traen prendido, tres días antes; las que ya existían al actualizar quedan apagadas hasta que alguien las prenda.
+* **Los recordatorios de un vencimiento al estudiante** que todavía no presentó la definitiva. Funcionan como las notificaciones de un calendario: el equipo docente agrega en cada instancia los que quiera («1 semana antes», «3 días antes», «1 día antes») o ninguno, y cada uno sale una sola vez, a las 7 de la mañana de su día. El que se agrega cuando su día ya pasó no sale; el que no pudo salir porque el servidor estaba caído sale la primera mañana en que vuelve a andar. Cada estudiante puede apagar los suyos en «Tu cuenta». Las instancias nuevas traen uno, tres días antes; las que ya existían al actualizar no traen ninguno hasta que alguien lo agregue.
 * **El estado de las cursadas al equipo docente**, con la frecuencia que cada persona elige en «Tu cuenta»:
 
 | Opción | Cuándo sale |

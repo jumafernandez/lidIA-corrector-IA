@@ -439,7 +439,9 @@ def recordatorio_cierre(nombre: str, r: dict, enlace: str, cuenta: str) -> tuple
     ingreso = (f"Si todavía no entraste nunca, tu usuario es {r['usuario']} y la contraseña la"
                " elegís con «¿Olvidaste tu contraseña?», en la pantalla de ingreso."
                if r["usuario"] else "")
-    cierre = "Es el único recordatorio de este cierre. Si no querés recibir otros, apagalos en"
+    cierre = (f"Si todavía falta, te lo recordamos de nuevo {r['sigue']}." if r["sigue"]
+              else "No hay otro recordatorio antes del cierre.")
+    cierre += " Podés apagar estos correos en"
 
     txt = [saludo, "", f"  «{inst}» {cierra}: {r['cuando']}", f"  ! {titulo} - {dato}", ""]
     txt += [t + "\n" for t in (ayuda, ingreso) if t]

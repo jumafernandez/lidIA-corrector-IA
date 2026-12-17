@@ -4,6 +4,21 @@
 {% set global_ = course is none %}
 {% set tipo_actual = assignment.tipo if editando else 'abierto' %}
 {% set bloqueado = editando and assignment.active %}
+{# Una fila del recordatorio por correo: «3 días antes». Los múltiplos de siete se muestran en
+   semanas, que es como los carga quien piensa en semanas. #}
+{% macro aviso(dias) %}
+{% set semanas = dias and dias % 7 == 0 %}
+<div class="aviso">
+  <input type="number" name="recordar_n" value="{{ dias // 7 if semanas else dias }}" min="0" max="365" required aria-label="Cuánto antes">
+  <select name="recordar_unidad" aria-label="Días o semanas">
+    <option value="1">días</option>
+    <option value="7" {{ 'selected' if semanas }}>semanas</option>
+  </select>
+  <span>antes</span>
+  <span class="aviso-fecha" aria-live="polite"></span>
+  <button type="button" class="aviso-quitar" aria-label="Quitar este recordatorio" title="Quitar">✕</button>
+</div>
+{% endmacro %}
 {% block title %}{{ 'Definición - ' ~ assignment.name if editando else 'Nueva instancia' }}{% endblock %}
 {% block content %}
 <p class="crumbs"><a href="{{ base }}{{ '/admin/instancias/' ~ assignment.id if editando else ('/admin/instancias' if global_ else '/admin/cursos/' ~ course.id) }}">←
@@ -154,21 +169,26 @@
         horas.") }}
         <input type="datetime-local" name="fecha_cierre" value="{{ assignment.fecha_cierre if editando else '' }}">
       </label>
-      <label>Recordatorio por correo
-        {{ info("A quien todavía no presentó la definitiva, Lidia le escribe a las 7 de la mañana, con
-        los días de anticipación que elijas. Sale una sola vez por persona; si después corrés la fecha
-        de cierre, se manda de nuevo para la fecha nueva. Cada estudiante puede apagar los suyos desde
-        su cuenta, y sin fecha de cierre no hay nada que recordar.
+      <div class="avisos" role="group" aria-labelledby="avisos-titulo">
+        <span id="avisos-titulo">Recordatorios por correo</span>
+        {{ info("A quien todavía no presentó la definitiva, Lidia le escribe a las 7 de la mañana de
+        cada día que elijas. Podés poner los que quieras, y cada uno sale una sola vez por persona. Si
+        después corrés la fecha de cierre, salen de nuevo para la fecha nueva. Cada estudiante puede
+        apagar los suyos desde su cuenta.
 
-        Conviene no mandarlo cuando la entrega no depende del estudiantado: por ejemplo, un examen en
+        Conviene no ponerlos cuando la entrega no depende del estudiantado: por ejemplo, un examen en
         papel que cargás vos.") }}
-        <select name="recordar_dias">
-          {% set dias = assignment.recordar_dias if editando else recordar_defecto %}
-          {% for n, rotulo in recordar_opciones.items() %}
-          <option value="{{ n }}" {{ 'selected' if dias == n }}>{{ rotulo }}</option>
-          {% endfor %}
-        </select>
-      </label>
+        <div class="avisos-cuerpo">
+          <svg class="avisos-campana" viewBox="0 0 24 24" aria-hidden="true"><path d="M18 9a6 6 0 0 0-12 0c0 6-2.5 7.5-2.5 7.5h17S18 15 18 9M10 20a2.2 2.2 0 0 0 4 0"/></svg>
+          <div>
+            <div id="avisos">
+              {% for dias in (assignment.recordar_dias if editando else recordar_defecto)|recordatorios %}{{ aviso(dias) }}{% endfor %}
+            </div>
+            <button type="button" class="aviso-agregar" id="agregar-aviso">Agregar recordatorio</button>
+          </div>
+        </div>
+        <template id="molde-aviso">{{ aviso(3) }}</template>
+      </div>
     </div>
 
     <button type="submit" class="btn primary">{{ 'Guardar y volver a la ficha' if editando else 'Crear y pasar a la ficha' }}</button>
@@ -240,5 +260,61 @@ function seguirRevision() {
 chkRevision.addEventListener('change', seguirRevision);
 tipos.forEach(r => r.addEventListener('change', seguirTipo));
 seguirTipo();
+
+// Recordatorios: una fila por aviso, como en un calendario, y al lado el día en que sale.
+// Esa fecha es lo que hay que poder ver antes de guardar: «3 días antes» no dice que cae en
+// Navidad, ni que ese día ya pasó. La regla es la misma de app/recordatorios.py.
+const avisos = document.getElementById('avisos');
+const inpApertura = document.querySelector('input[name="fecha_apertura"]');
+const agregarAviso = document.getElementById('agregar-aviso');
+const DIA = ['dom', 'lun', 'mar', 'mié', 'jue', 'vie', 'sáb'];
+const diaCorto = d => `${DIA[d.getDay()]} ${d.getDate()}/${d.getMonth() + 1}`;
+const diasDe = fila => fila.querySelector('input').value * fila.querySelector('select').value;
+
+function cuandoSale(dias) {
+  if (!inpCierre.value) return 'falta la fecha de cierre';
+  const cierre = new Date(inpCierre.value);
+  // Un cierre a las 00:00 del 28 es el 27 a la medianoche: los días se cuentan desde ahí.
+  const sale = new Date(cierre - 60000);
+  sale.setDate(sale.getDate() - dias);
+  // Sale a las 7 y, si algo falla, se reintenta a las 8 y a las 9.
+  const primera = new Date(sale).setHours(7, 0, 0, 0), ultima = new Date(sale).setHours(9, 0, 0, 0);
+  if (ultima < Date.now()) return 'ya pasó';
+  if (primera >= cierre) return 'no sale: ya cerró';
+  if (inpApertura.value && ultima < new Date(inpApertura.value)) return 'no sale: todavía no abrió';
+  return `${diaCorto(sale)} a las 7`;
+}
+
+function pintarAvisos() {
+  const vistos = new Set();
+  [...avisos.children].forEach(fila => {
+    const n = fila.querySelector('input'), [dia, semana] = fila.querySelector('select').options;
+    dia.textContent = n.value === '1' ? 'día' : 'días';
+    semana.textContent = n.value === '1' ? 'semana' : 'semanas';
+    const dias = diasDe(fila);
+    fila.querySelector('.aviso-fecha').textContent =
+      !n.value ? '' : vistos.has(dias) ? 'repetido' : cuandoSale(dias);
+    vistos.add(dias);
+  });
+}
+
+agregarAviso.addEventListener('click', () => {
+  const usados = [...avisos.children].map(diasDe);
+  avisos.append(document.getElementById('molde-aviso').content.cloneNode(true));
+  const n = avisos.lastElementChild.querySelector('input');
+  n.value = [3, 1, 7, 2, 5].find(d => !usados.includes(d)) ?? Math.max(...usados) + 1;
+  pintarAvisos();
+  n.focus();
+  n.select();
+});
+avisos.addEventListener('click', ev => {
+  if (!ev.target.closest('.aviso-quitar')) return;
+  ev.target.closest('.aviso').remove();
+  pintarAvisos();
+  agregarAviso.focus();
+});
+avisos.addEventListener('input', pintarAvisos);
+[inpCierre, inpApertura].forEach(i => i.addEventListener('input', pintarAvisos));
+pintarAvisos();
 </script>
 {% endblock %}

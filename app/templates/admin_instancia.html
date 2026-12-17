@@ -15,9 +15,9 @@
   {% if assignment.fecha_apertura or assignment.fecha_cierre %}
   - {% if assignment.fecha_apertura %}abre el {{ assignment.fecha_apertura|fecha_corta }}{% endif %}
   {%- if assignment.fecha_cierre %}{{ ', ' if assignment.fecha_apertura }}cierra el {{ assignment.fecha_cierre|fecha_corta }}
-  {%- if recordados %}, recordatorio enviado a {{ recordados }} persona{{ 's' if recordados != 1 }}
-  {%- elif assignment.recordar_dias %}, con recordatorio {{ recordar_opciones[assignment.recordar_dias]|lower }}
-  {%- else %}, sin recordatorio{% endif %}{% endif %}
+  {%- if assignment.recordar_dias %}, con recordatorio {{ assignment.recordar_dias|recordatorios_en_palabras }}
+  {%- elif not recordados %}, sin recordatorio{% endif %}
+  {%- if recordados %}, ya enviado a {{ recordados }} persona{{ 's' if recordados != 1 }}{% endif %}{% endif %}
   {% else %}- sin fechas de apertura ni cierre{% endif %}</p>
 
 <section class="card carga-modelo">

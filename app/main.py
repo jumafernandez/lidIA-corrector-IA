@@ -55,8 +55,9 @@ app.mount("/static", StaticFiles(directory=os.path.join(BASE_DIR, "static")), na
 templates = Jinja2Templates(directory=os.path.join(BASE_DIR, "templates"))
 templates.env.globals["base"] = BASE_PATH
 templates.env.globals["desvio_correo"] = desvio
-templates.env.globals["recordar_opciones"] = recordatorios.DIAS
 templates.env.globals["recordar_defecto"] = recordatorios.POR_DEFECTO
+templates.env.filters["recordatorios"] = recordatorios.leer
+templates.env.filters["recordatorios_en_palabras"] = recordatorios.en_palabras
 
 AR_TZ = ZoneInfo("America/Argentina/Buenos_Aires")
 STAFF = ("admin", "docente")
@@ -2755,7 +2756,7 @@ def admin_instancia_editar_post(
     requiere_revision: str = Form(""), pide_propuesta: str = Form(""),
     pide_repo: str = Form(""), usa_vision: str = Form(""), en_plataforma: str = Form(""),
     modalidad: str = Form("digital"), fecha_apertura: str = Form(""), fecha_cierre: str = Form(""),
-    recordar_dias: str = Form(""),
+    recordar_n: list[str] = Form([]), recordar_unidad: list[str] = Form([]),
 ):
     user, resp = _require(request, *STAFF)
     if resp:
@@ -2797,7 +2798,7 @@ def admin_instancia_editar_post(
             " fecha_cierre = ?, recordar_dias = ?, max_practicas = ?, max_preguntas = ? WHERE id = ?",
             (name, tipo, revision, propuesta, repo, vision, plataforma, modalidad,
              fecha_apertura.strip(), fecha_cierre.strip(),
-             recordatorios.leer_dias(recordar_dias, assignment["recordar_dias"]),
+             recordatorios.del_formulario(recordar_n, recordar_unidad),
              circ.ajustar(tipo, "practicas", assignment["max_practicas"]),
              circ.ajustar(tipo, "preguntas", assignment["max_preguntas"]), aid),
         )
@@ -2823,7 +2824,7 @@ def admin_instancia_crear(
     requiere_revision: str = Form(""), pide_propuesta: str = Form(""),
     pide_repo: str = Form(""), usa_vision: str = Form(""), en_plataforma: str = Form(""),
     modalidad: str = Form("digital"), fecha_apertura: str = Form(""), fecha_cierre: str = Form(""),
-    recordar_dias: str = Form(""),
+    recordar_n: list[str] = Form([]), recordar_unidad: list[str] = Form([]),
 ):
     user, resp = _require(request, *STAFF)
     if resp:
@@ -2853,7 +2854,8 @@ def admin_instancia_crear(
              1 if usa_vision == "1" else 0,
              _en_plataforma(tipo, en_plataforma, fecha_cierre)[0],
              modalidad if modalidad in ("digital", "papel", "ambos") else "digital",
-             fecha_apertura.strip(), fecha_cierre.strip(), recordatorios.leer_dias(recordar_dias),
+             fecha_apertura.strip(), fecha_cierre.strip(),
+             recordatorios.del_formulario(recordar_n, recordar_unidad),
              circ.defectos(tipo)["practicas"], circ.defectos(tipo)["preguntas"], utcnow()),
         )
         aid = cur.lastrowid
@@ -3070,7 +3072,7 @@ def admin_instancia_crear_global(
     requiere_revision: str = Form(""), pide_propuesta: str = Form(""),
     pide_repo: str = Form(""), usa_vision: str = Form(""), en_plataforma: str = Form(""),
     modalidad: str = Form("digital"), fecha_apertura: str = Form(""), fecha_cierre: str = Form(""),
-    recordar_dias: str = Form(""),
+    recordar_n: list[str] = Form([]), recordar_unidad: list[str] = Form([]),
 ):
     user, resp = _require(request, *STAFF)
     if resp:
@@ -3100,7 +3102,8 @@ def admin_instancia_crear_global(
              1 if usa_vision == "1" else 0,
              _en_plataforma(tipo, en_plataforma, fecha_cierre)[0],
              modalidad if modalidad in ("digital", "papel", "ambos") else "digital",
-             fecha_apertura.strip(), fecha_cierre.strip(), recordatorios.leer_dias(recordar_dias),
+             fecha_apertura.strip(), fecha_cierre.strip(),
+             recordatorios.del_formulario(recordar_n, recordar_unidad),
              circ.defectos(tipo)["practicas"], circ.defectos(tipo)["preguntas"], utcnow()),
         )
         aid = cur.lastrowid

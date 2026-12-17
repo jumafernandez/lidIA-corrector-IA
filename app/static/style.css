@@ -770,6 +770,32 @@ input[type="datetime-local"]::-webkit-calendar-picker-indicator {
 input[type="date"]:hover::-webkit-calendar-picker-indicator,
 input[type="datetime-local"]:hover::-webkit-calendar-picker-indicator { opacity: 1; }
 
+/* Recordatorios por correo de una instancia: una fila por aviso, como en un calendario. Los
+   campos van rellenos y sin borde para que la fila se lea de corrido, «3 días antes». */
+.avisos { margin: 12px 0; font-size: .95rem; }
+#avisos-titulo { font-family: var(--font-title); font-weight: 600; font-size: .88rem; }
+.avisos-cuerpo { display: flex; gap: 12px; margin-top: 8px; }
+.avisos-campana { width: 22px; height: 38px; flex-shrink: 0; fill: none; stroke: var(--muted);
+  stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+.aviso { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
+.aviso input, .aviso select { width: 116px; height: 38px; margin: 0; padding-block: 0;
+  border-color: transparent; border-radius: 8px; background: #edf1f3; }
+.aviso input { width: 62px; padding-right: 6px; }
+.aviso input:hover, .aviso select:hover { background: #e3e9ec; }
+.aviso-fecha { min-width: 126px; margin-left: 6px; color: var(--muted); font-size: .85rem; }
+.aviso-quitar { width: 32px; height: 32px; flex-shrink: 0; border: none; border-radius: 50%;
+  background: none; color: var(--muted); font-size: .85rem; line-height: 1; cursor: pointer; }
+.aviso-quitar:hover { background: #edf1f3; color: var(--ink); }
+.aviso-agregar { margin-left: -10px; padding: 7px 10px; border: none; border-radius: 8px;
+  background: none; color: var(--primary); font: 600 .85rem var(--font-title); cursor: pointer; }
+.aviso-agregar:hover { background: var(--primary-light); }
+.aviso-quitar:focus-visible, .aviso-agregar:focus-visible { outline: 2px solid #79c6cc; }
+@media (max-width: 700px) {
+  .avisos-campana { display: none; }
+  .aviso { flex-wrap: wrap; row-gap: 3px; margin-bottom: 12px; }
+  .aviso-fecha { order: 1; flex-basis: 100%; margin-left: 2px; }
+}
+
 /* Desglose de la calificación: la cuenta a la vista, no solo el número. */
 .nota-numero { font-family: var(--font-title); font-weight: 800; font-size: 1.9rem;
   color: var(--primary); line-height: 1; }

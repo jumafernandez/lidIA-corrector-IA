@@ -190,16 +190,17 @@ CREATE TABLE IF NOT EXISTS incidentes (
 CREATE INDEX IF NOT EXISTS idx_incidentes_entrega ON incidentes(submission_id);
 CREATE INDEX IF NOT EXISTS idx_incidentes_persona ON incidentes(user_id, assignment_id);
 
--- A quién se le recordó ya cada vencimiento. Va por persona Y por instancia: con una sola
--- marca por persona, el recordatorio de un TP taparía el del siguiente. Y lleva el día del
--- cierre porque lo que se recuerda es ese vencimiento: si el equipo docente corre la fecha,
--- la nueva es otra y corresponde avisar una vez más.
+-- Qué recordatorios le llegaron ya a cada quien. Va por persona Y por instancia: con una
+-- sola marca por persona, el recordatorio de un TP taparía el del siguiente. Lleva con
+-- cuántos días de anticipación era, porque una instancia puede tener varios. Y el día del
+-- cierre, porque si el equipo docente corre la fecha es otro vencimiento y se avisa de nuevo.
 CREATE TABLE IF NOT EXISTS recordatorios (
     user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
     assignment_id INTEGER NOT NULL REFERENCES assignments(id) ON DELETE CASCADE,
     cierre TEXT NOT NULL,                    -- el último día para entregar, «2026-12-28»
+    dias INTEGER NOT NULL,                   -- cuál de los recordatorios: «3» días antes
     enviado_at TEXT NOT NULL,
-    PRIMARY KEY (user_id, assignment_id, cierre)
+    PRIMARY KEY (user_id, assignment_id, cierre, dias)
 );
 """
 
@@ -686,10 +687,11 @@ def init_db():
         cols = {r["name"] for r in db.execute("PRAGMA table_info(assignments)")}
         if "recordar_dias" not in cols:
             # 034 — Con cuántos días de anticipación se le recuerda el cierre, por correo, a
-            # quien todavía no entregó; 0 es no recordarlo. Las instancias nuevas lo traen
-            # prendido desde el formulario. Las que ya existían quedan en 0 a propósito:
-            # que se actualice el sistema no puede hacerle llegar un correo a nadie.
-            db.execute("ALTER TABLE assignments ADD COLUMN recordar_dias INTEGER NOT NULL DEFAULT 0")
+            # quien todavía no entregó. Son varios separados por coma, «3,1»; vacío es no
+            # recordarlo. Las instancias nuevas lo traen prendido desde el formulario. Las
+            # que ya existían quedan vacías a propósito: que se actualice el sistema no
+            # puede hacerle llegar un correo a nadie.
+            db.execute("ALTER TABLE assignments ADD COLUMN recordar_dias TEXT NOT NULL DEFAULT ''")
 
         cols = {r["name"] for r in db.execute("PRAGMA table_info(users)")}
         if "quiere_recordatorios" not in cols:
