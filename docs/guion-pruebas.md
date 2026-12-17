@@ -80,7 +80,7 @@ Qué hice (pasos, en orden):
 Qué esperaba:
 Qué pasó (texto exacto del error, y captura):
 Dispositivo y navegador:
-Gravedad: bloquea · molesta · detalle
+Gravedad: bloquea - molesta - detalle
 ```
 
 No es solo para errores. Lo que no entendieron, lo que tuvieron que leer dos veces, lo que les pareció lento, lo que les gustó: todo eso es un hallazgo y va también.

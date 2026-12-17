@@ -209,7 +209,7 @@ def consejo_sin_cursadas(puede_crear: bool) -> dict:
 
 # ------------------------------------------------------------------- cupos por tipo
 #
-# Cuántas versiones mejorables admite una instancia antes de la entrega definitiva, y
+# Cuántas versiones preliminares admite una instancia antes de la entrega definitiva, y
 # cuántas repreguntas se pueden hacer sobre cada devolución.
 #
 # El circuito es uno solo para las tres modalidades —se entrega, Lidia corrige, hay una

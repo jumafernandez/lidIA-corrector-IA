@@ -2151,7 +2151,7 @@ def admin_entregas(request: Request, curso: str | None = None, instancia: str | 
             "practicas": sum(1 for r in rows if r["kind"] == "practica" and r["status"] == "ok"),
             "pendientes": sum(1 for r in rows if r["kind"] == "final" and r["status"] == "pendiente"),
         }
-    # Una fila por persona y no por entrega: con tres mejorables más la definitiva, 29
+    # Una fila por persona y no por entrega: con tres preliminares más la definitiva, 29
     # estudiantes dan 116 renglones donde lo único que cambia es la fecha. Arriba queda lo
     # accionable —la definitiva que espera firma, si la hay, y si no la entrega más nueva—
     # y el resto cuelga de un desplegable.
@@ -2744,7 +2744,7 @@ def admin_instancia_editar_post(
         if modalidad not in ("digital", "papel", "ambos"):
             modalidad = assignment["modalidad"]
         # Si acá cambió el tipo, los cupos lo siguen: un trabajo que pasa a ser parcial
-        # no se queda con las tres versiones mejorables que tenía.
+        # no se queda con las tres versiones preliminares que tenía.
         plataforma, aviso_plataforma = _en_plataforma(tipo, en_plataforma, fecha_cierre)
         db.execute(
             "UPDATE assignments SET name = ?, tipo = ?, requiere_revision = ?, pide_propuesta = ?,"

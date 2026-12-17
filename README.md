@@ -1,6 +1,6 @@
 # LidIA 🧠
 
-**Devoluciones de entregas con IA** — Laboratorio de Investigación en Ciencia de Datos & Inteligencia Artificial (LICDIA) · UNLu
+**Devoluciones de entregas con IA** — Laboratorio de Investigación en Ciencia de Datos & Inteligencia Artificial (LICDIA) - UNLu
 
 Lidia es la asistente del equipo docente: cada estudiante le entrega una versión completa de su trabajo y recibe una devolución formativa. La corrección final siempre la revisa y la firma un docente humano.
 
@@ -88,6 +88,46 @@ location /entregas/ {
 }
 ```
 
+## La tarea periódica
+
+Los avisos al equipo docente y el cierre automático de cursadas no viven en la aplicación web: los dispara un comando que conviene correr **una vez por hora**.
+
+```bash
+python -m app.avisos              # cierra lo que corresponda y manda los avisos que toquen
+python -m app.avisos --dry-run --verbose   # dice qué haría, sin tocar ni enviar nada
+```
+
+Es idempotente: cada frecuencia es un tope que el propio programa controla, así que correrlo seguido no multiplica los correos. Conviene empezar siempre por `--dry-run`, que además es la forma de ver qué cursadas se cerrarían antes de que se cierren.
+
+Con systemd, un `.service` de tipo `oneshot` y un `.timer` que lo dispare:
+
+```ini
+# lidia-avisos.service
+[Service]
+Type=oneshot
+# el mismo usuario del servicio web: escribe en la misma base
+User=lidia
+WorkingDirectory=/opt/lidia
+Environment=DATA_DIR=/opt/lidia/data
+# de acá salen SMTP_HOST y compañía, y APP_URL
+EnvironmentFile=/opt/lidia/.env
+ExecStart=/opt/lidia/.venv/bin/python -m app.avisos
+```
+
+```ini
+# lidia-avisos.timer
+[Timer]
+OnCalendar=hourly
+# para que no salga todo clavado en el minuto 0
+RandomizedDelaySec=300
+# si la máquina estuvo apagada, corre al arrancar
+Persistent=true
+[Install]
+WantedBy=timers.target
+```
+
+Se instala con `systemctl enable --now lidia-avisos.timer`. `Persistent=true` recupera una corrida perdida solo cuando ya existe una marca anterior: la primera vez no dispara al habilitarlo, espera a la hora siguiente.
+
 ## Administración
 
 * **Cursos** — una **materia** tiene varias **cursadas** (2025, 2026, contracursada…). La coordinación las crea y asigna docentes. Cada cursada tiene su **programa** (contenidos, bibliografía, equipo docente): Lidia lo usa como contexto en todas sus instancias, para situar los comentarios en las unidades que se dieron y no reclamar temas que el curso no cubrió. El programa no es criterio de evaluación: el estándar es la consigna y la rúbrica.
@@ -95,6 +135,26 @@ location /entregas/ {
 * **Docentes** — ABM de la coordinación: usuario, contraseña generada, cursos a cargo.
 * **Estudiantes** — alta individual, CSV o pegado masivo; ficha con correo, inscripciones y el **perfil de corrección**: orientación de la devolución para esa persona (más técnica, más pedagógica…). Ajusta tono y foco; el estándar de exigencia es el mismo para todo el grupo.
 * **Configuración** — lo global: aviso para deshabilitados y si se envía el nombre de pila al modelo.
+* **El inicio** — no es un listado más: muestra la cola de devoluciones que esperan firma, los plazos próximos y solo las cursadas que piden algo (tienen trabajo sin firmar, un plazo abierto que no venció, o están transcurriendo). Las demás se cuentan en una línea y se ven en Cursos, que tiene filtro por año. Con los años las cursadas se acumulan, y una pantalla que las liste todas deja de responder la única pregunta que vino a responder.
+* **Cierre automático de cursadas** — una cursada se cierra sola cuando venció lo último que tenía fecha (el plazo más tardío de sus instancias o el fin de la cursada), pasaron **7 días** de eso, y no quedó ninguna devolución sin firmar. Sin ninguna de esas dos fechas no se cierra nunca: el sistema no tiene con qué decidir. El margen existe porque las entregas tardías acordadas por fuera llegan justo en esa ventana. Cerrada, la cursada pasa a solo lectura: el estudiantado sigue viendo sus entregas y devoluciones pero no presenta nada nuevo. El cierre actúa **una sola vez por cursada**: si se reabre desde su ficha, no se vuelve a cerrar sola.
+
+## Correo
+
+LidIA manda dos cosas distintas, y las dos dependen de que haya SMTP configurado (ver `.env.example`):
+
+* **La devolución final al estudiante**, cuando el equipo docente la aprueba.
+* **El estado de las cursadas al equipo docente**, con la frecuencia que cada persona elige en «Tu cuenta»:
+
+| Opción | Cuándo sale |
+|---|---|
+| No me escribas | Nunca. Es lo que trae toda cuenta hasta que alguien elige otra cosa. |
+| Solo cuando hay novedades | Cuando entra una entrega o cambia algo, entre las 7 y las 21, nunca dos correos en menos de 6 horas. |
+| Un resumen por día | Al cierre del día, a partir de las 20. |
+| Un resumen por semana | Al cierre del día, una vez por semana. |
+
+Las tres que escriben **se callan cuando no hay nada que contar**: son topes, no citas. El correo es un tablero —cuántas devoluciones esperan firma, cuántas instancias siguen recibiendo entregas, y qué apremia—, no la lista de entregas: el detalle está en la aplicación, que es donde además se puede hacer algo con él. Las cursadas que se cerraron solas desde el último aviso se cuentan ahí mismo; si es lo único que pasó, el correo sale igual.
+
+Cada docente ve únicamente sus cursadas; la coordinación, todas. La opción arranca en «No me escribas» a propósito: un sistema que empieza a mandar correo el día que se actualiza no es una mejora, es una sorpresa.
 
 ## Créditos y cómo citarlo
 

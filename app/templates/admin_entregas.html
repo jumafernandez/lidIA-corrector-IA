@@ -28,7 +28,7 @@
 <div class="stats">
   <div class="stat"><b>{{ stats.activos }}</b><span>estudiantes habilitados</span></div>
   <div class="stat"><b>{{ stats.estudiantes - stats.activos }}</b><span>deshabilitados</span></div>
-  <div class="stat"><b>{{ stats.practicas }}</b><span>entregas mejorables</span></div>
+  <div class="stat"><b>{{ stats.practicas }}</b><span>entregas preliminares</span></div>
   <div class="stat {{ 'stat-warn' if stats.pendientes }}"><b>{{ stats.pendientes }}</b><span>finales por revisar</span></div>
 </div>
 
@@ -44,7 +44,7 @@
             <summary>{{ g.anteriores|length }} anterior{{ 'es' if g.anteriores|length != 1 }}</summary>
             <ul>
               {% for e in g.anteriores %}
-              <li>{{ e.created_at|fecha }} hs - {{ 'Definitiva' if e.kind == 'final' else 'Mejorable' }}
+              <li>{{ e.created_at|fecha }} hs - {{ 'Definitiva' if e.kind == 'final' else 'Preliminar' }}
                 - {{ ESTADOS[e.status] }}{% if not asignacion %} - {{ e.instancia|truncate(22) }}{% endif %}
                 - <a href="{{ base }}/entrega/{{ e.id }}">ver</a></li>
               {% endfor %}
@@ -57,7 +57,7 @@
         <td class="muted small">{{ g.destacada.course_name|truncate(26) }}</td>
         <td class="muted small">{{ g.destacada.instancia|truncate(22) }}</td>
         {% endif %}
-        <td>{{ 'Definitiva' if g.destacada.kind == 'final' else 'Mejorable' }}</td>
+        <td>{{ 'Definitiva' if g.destacada.kind == 'final' else 'Preliminar' }}</td>
         <td><span class="pill pill-mini {{ 'pill-warn' if g.destacada.status == 'pendiente' else ('pill-ok' if g.destacada.status in ('ok','aprobada') else '') }}">
           {{ ESTADOS[g.destacada.status] }}</span></td>
         <td>

@@ -3,7 +3,7 @@
 {% from "_lidia.html" import lidia %}
 {% block title %}{{ assignment.name }} - {{ course.name }}{% endblock %}
 {% block content %}
-{# Sin versiones mejorables, la única entrega ES la definitiva: se sube directo y no hay
+{# Sin versiones preliminares, la única entrega ES la definitiva: se sube directo y no hay
    nada que marcar después. Es lo que corresponde a un parcial, y lo decide el cupo de la
    instancia, no su modalidad. #}
 {% set unica = not assignment.max_practicas %}
@@ -316,7 +316,7 @@
     {% for e in entregas %}
       <tr>
         <td>{{ e.created_at|fecha }}</td>
-        <td>{{ 'Definitiva' if e.kind == 'final' else 'Mejorable' }}</td>
+        <td>{{ 'Definitiva' if e.kind == 'final' else 'Preliminar' }}</td>
         <td>{{ e.original_filename or 'texto pegado' }}{% if e.autor and e.autor != user.full_name %} <span class="muted small">- {{ e.autor|nombre_pila }}</span>{% endif %}</td>
         <td><span class="pill pill-mini {{ 'pill-warn' if (embargo and e.kind == 'final') else ('pill-ok' if e.status in ('ok','aprobada') else 'pill-warn') }}">
           {{ 'Entregada' if (embargo and e.kind == 'final') else {'ok':'Con devolución','pendiente':'En revisión','aprobada':'Devolución publicada','reabierta':'Reabierta','error':'Error'}[e.status] }}</span></td>
