@@ -2,6 +2,8 @@
 {% block title %}Entregas{% endblock %}
 {% from "_consejo.html" import consejo %}
 {% block content %}
+{% set ESTADOS = {'ok': 'Con devolución', 'pendiente': 'Por revisar', 'aprobada': 'Publicada',
+                  'reabierta': 'Reabierta', 'error': 'Error'} %}
 <div class="row-between head">
   <h1>Entregas{% if asignacion %} de «{{ asignacion.name }}»{% endif %}</h1>
 {{ consejo(aviso, base) }}
@@ -32,24 +34,39 @@
 
 <section class="card">
   <table>
-    <thead><tr><th>Fecha</th><th>Estudiante</th><th>Curso</th><th>Instancia</th><th>Tipo</th><th>Estado</th><th></th></tr></thead>
+    <thead><tr><th>Estudiante</th><th>Última entrega</th>{% if not asignacion %}<th>Curso</th><th>Instancia</th>{% endif %}<th>Tipo</th><th>Estado</th><th></th></tr></thead>
     <tbody>
-    {% for e in rows %}
+    {% for g in grupos %}
       <tr>
-        <td>{{ e.created_at|fecha }}</td>
-        <td>{{ e.full_name }} <span class="muted small">({{ e.login }})</span></td>
-        <td class="muted small">{{ e.course_name|truncate(26) }}</td>
-        <td class="muted small">{{ e.instancia|truncate(22) }}</td>
-        <td>{{ 'Definitiva' if e.kind == 'final' else 'Mejorable' }}</td>
-        <td><span class="pill pill-mini {{ 'pill-warn' if e.status == 'pendiente' else ('pill-ok' if e.status in ('ok','aprobada') else '') }}">
-          {{ {'ok':'Con devolución','pendiente':'Por revisar','aprobada':'Publicada','reabierta':'Reabierta','error':'Error'}[e.status] }}</span></td>
+        <td>{{ g.alumno }} <span class="muted small">({{ g.login }})</span>
+          {% if g.anteriores %}
+          <details class="anteriores alt">
+            <summary>{{ g.anteriores|length }} anterior{{ 'es' if g.anteriores|length != 1 }}</summary>
+            <ul>
+              {% for e in g.anteriores %}
+              <li>{{ e.created_at|fecha }} hs - {{ 'Definitiva' if e.kind == 'final' else 'Mejorable' }}
+                - {{ ESTADOS[e.status] }}{% if not asignacion %} - {{ e.instancia|truncate(22) }}{% endif %}
+                - <a href="{{ base }}/entrega/{{ e.id }}">ver</a></li>
+              {% endfor %}
+            </ul>
+          </details>
+          {% endif %}
+        </td>
+        <td>{{ g.destacada.created_at|fecha }}</td>
+        {% if not asignacion %}
+        <td class="muted small">{{ g.destacada.course_name|truncate(26) }}</td>
+        <td class="muted small">{{ g.destacada.instancia|truncate(22) }}</td>
+        {% endif %}
+        <td>{{ 'Definitiva' if g.destacada.kind == 'final' else 'Mejorable' }}</td>
+        <td><span class="pill pill-mini {{ 'pill-warn' if g.destacada.status == 'pendiente' else ('pill-ok' if g.destacada.status in ('ok','aprobada') else '') }}">
+          {{ ESTADOS[g.destacada.status] }}</span></td>
         <td>
-          {% if e.kind == 'final' and e.status == 'pendiente' %}<a class="btn small primary" href="{{ base }}/admin/final/{{ e.id }}">Revisar</a>
-          {% else %}<a href="{{ base }}/entrega/{{ e.id }}">Ver</a>{% endif %}
+          {% if g.destacada.kind == 'final' and g.destacada.status == 'pendiente' %}<a class="btn small primary" href="{{ base }}/admin/final/{{ g.destacada.id }}">Revisar</a>
+          {% else %}<a href="{{ base }}/entrega/{{ g.destacada.id }}">Ver</a>{% endif %}
         </td>
       </tr>
     {% else %}
-      <tr><td colspan="7" class="muted">Todavía no hay entregas.</td></tr>
+      <tr><td colspan="{{ 5 if asignacion else 7 }}" class="muted">Todavía no hay entregas.</td></tr>
     {% endfor %}
     </tbody>
   </table>

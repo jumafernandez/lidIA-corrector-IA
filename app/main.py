@@ -2106,9 +2106,29 @@ def admin_entregas(request: Request, curso: str | None = None, instancia: str | 
             "practicas": sum(1 for r in rows if r["kind"] == "practica" and r["status"] == "ok"),
             "pendientes": sum(1 for r in rows if r["kind"] == "final" and r["status"] == "pendiente"),
         }
+    # Una fila por persona y no por entrega: con tres mejorables más la definitiva, 29
+    # estudiantes dan 116 renglones donde lo único que cambia es la fecha. Arriba queda lo
+    # accionable —la definitiva que espera firma, si la hay, y si no la entrega más nueva—
+    # y el resto cuelga de un desplegable.
+    grupos = {}
+    for r in rows:
+        g = grupos.setdefault(r["user_id"], {"alumno": r["full_name"], "login": r["login"],
+                                             "entregas": []})
+        g["entregas"].append(r)
+    grupos = list(grupos.values())
+    for g in grupos:
+        g["entregas"].sort(key=lambda r: r["id"], reverse=True)
+        pendiente = next((r for r in g["entregas"]
+                          if r["kind"] == "final" and r["status"] == "pendiente"), None)
+        g["destacada"] = pendiente or g["entregas"][0]
+        g["anteriores"] = [r for r in g["entregas"] if r["id"] != g["destacada"]["id"]]
+        g["pendiente"] = pendiente is not None
+    # Primero quien espera una firma; después, por entrega más reciente.
+    grupos.sort(key=lambda g: (not g["pendiente"], -g["destacada"]["id"]))
+
     with get_db() as db:
         aviso = _consejo(db, user, "entregas")
-    return render(request, "admin_entregas.html", rows=rows, stats=stats, cursos=cursos,
+    return render(request, "admin_entregas.html", grupos=grupos, stats=stats, cursos=cursos,
                   curso_f=curso, instancia_f=instancia, asignacion=asignacion, aviso=aviso)
 
 
