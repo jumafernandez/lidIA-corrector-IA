@@ -24,7 +24,7 @@ from fastapi.templating import Jinja2Templates
 from . import (archivos, auth, avisos as avisos_mod, choice as choice_mod,
                circuito as circ, claves,
                examen as examen_mod, intentos,
-               investigacion, lti, lti_storage, modelos, repos)
+               investigacion, lti, lti_storage, modelos, recordatorios, repos)
 from .db import (ahora_local, all_courses, anio_actual, momento_apertura, momento_cierre,
                  nombre_completo, partir_nombre,
                  periodo_sql, ventana_entrega, fecha_corta, assignment_cfg,
@@ -55,6 +55,8 @@ app.mount("/static", StaticFiles(directory=os.path.join(BASE_DIR, "static")), na
 templates = Jinja2Templates(directory=os.path.join(BASE_DIR, "templates"))
 templates.env.globals["base"] = BASE_PATH
 templates.env.globals["desvio_correo"] = desvio
+templates.env.globals["recordar_opciones"] = recordatorios.DIAS
+templates.env.globals["recordar_defecto"] = recordatorios.POR_DEFECTO
 
 AR_TZ = ZoneInfo("America/Argentina/Buenos_Aires")
 STAFF = ("admin", "docente")
@@ -816,6 +818,22 @@ def cuenta_avisos(request: Request, frecuencia: str = Form("nunca")):
                                        " cargado: pedile a coordinación que lo complete.")
     return redirect("/cuenta", msg="Listo, te vamos a avisar "
                                    f"{avisos_mod.FRECUENCIAS[frecuencia]['frase']}.")
+
+
+@app.post("/cuenta/recordatorios")
+def cuenta_recordatorios(request: Request, quiere: str = Form("")):
+    """Si quiere que se le recuerden por correo los cierres de lo que le falta entregar."""
+    user = auth.current_user(request)
+    if not user:
+        return redirect("/login")
+    if user["role"] != "student":
+        return redirect("/cuenta")
+    valor = 1 if quiere == "1" else 0
+    with get_db() as db:
+        db.execute("UPDATE users SET quiere_recordatorios = ? WHERE id = ?", (valor, user["id"]))
+    return redirect("/cuenta", msg=(
+        "Listo, te vamos a recordar los cierres de lo que te falte entregar." if valor
+        else "Listo, no te vamos a recordar más los cierres. Las fechas las ves en cada entrega."))
 
 
 AVATAR_MIMES = {"image/jpeg", "image/png", "image/webp"}
@@ -2737,6 +2755,7 @@ def admin_instancia_editar_post(
     requiere_revision: str = Form(""), pide_propuesta: str = Form(""),
     pide_repo: str = Form(""), usa_vision: str = Form(""), en_plataforma: str = Form(""),
     modalidad: str = Form("digital"), fecha_apertura: str = Form(""), fecha_cierre: str = Form(""),
+    recordar_dias: str = Form(""),
 ):
     user, resp = _require(request, *STAFF)
     if resp:
@@ -2775,9 +2794,10 @@ def admin_instancia_editar_post(
         db.execute(
             "UPDATE assignments SET name = ?, tipo = ?, requiere_revision = ?, pide_propuesta = ?,"
             " pide_repo = ?, usa_vision = ?, en_plataforma = ?, modalidad = ?, fecha_apertura = ?,"
-            " fecha_cierre = ?, max_practicas = ?, max_preguntas = ? WHERE id = ?",
+            " fecha_cierre = ?, recordar_dias = ?, max_practicas = ?, max_preguntas = ? WHERE id = ?",
             (name, tipo, revision, propuesta, repo, vision, plataforma, modalidad,
              fecha_apertura.strip(), fecha_cierre.strip(),
+             recordatorios.leer_dias(recordar_dias, assignment["recordar_dias"]),
              circ.ajustar(tipo, "practicas", assignment["max_practicas"]),
              circ.ajustar(tipo, "preguntas", assignment["max_preguntas"]), aid),
         )
@@ -2803,6 +2823,7 @@ def admin_instancia_crear(
     requiere_revision: str = Form(""), pide_propuesta: str = Form(""),
     pide_repo: str = Form(""), usa_vision: str = Form(""), en_plataforma: str = Form(""),
     modalidad: str = Form("digital"), fecha_apertura: str = Form(""), fecha_cierre: str = Form(""),
+    recordar_dias: str = Form(""),
 ):
     user, resp = _require(request, *STAFF)
     if resp:
@@ -2821,8 +2842,8 @@ def admin_instancia_crear(
         cur = db.execute(
             "INSERT INTO assignments (edition_id, name, tipo, active, requiere_revision,"
             " pide_propuesta, pide_repo, usa_vision, en_plataforma, modalidad, fecha_apertura,"
-            " fecha_cierre, max_practicas, max_preguntas, created_at)"
-            " VALUES (?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            " fecha_cierre, recordar_dias, max_practicas, max_preguntas, created_at)"
+            " VALUES (?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (cid, name, tipo,
              # el multiple choice siempre pasa por una persona: la casilla viaja
              # deshabilitada desde el formulario y no llega marcada
@@ -2832,7 +2853,7 @@ def admin_instancia_crear(
              1 if usa_vision == "1" else 0,
              _en_plataforma(tipo, en_plataforma, fecha_cierre)[0],
              modalidad if modalidad in ("digital", "papel", "ambos") else "digital",
-             fecha_apertura.strip(), fecha_cierre.strip(),
+             fecha_apertura.strip(), fecha_cierre.strip(), recordatorios.leer_dias(recordar_dias),
              circ.defectos(tipo)["practicas"], circ.defectos(tipo)["preguntas"], utcnow()),
         )
         aid = cur.lastrowid
@@ -2972,10 +2993,11 @@ async def admin_edicion_duplicar_post(request: Request, cid: int):
                 continue
             nuevo_aid = db.execute(
                 "INSERT INTO assignments (edition_id, name, active, tipo, consigna, rubrica, respuestas,"
-                " prompt_extra, max_practicas, max_preguntas, created_at)"
-                " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                " prompt_extra, max_practicas, max_preguntas, recordar_dias, created_at)"
+                " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (nueva, a["name"], activar, a["tipo"], a["consigna"], a["rubrica"], a["respuestas"],
-                 a["prompt_extra"], a["max_practicas"], a["max_preguntas"], utcnow()),
+                 a["prompt_extra"], a["max_practicas"], a["max_preguntas"], a["recordar_dias"],
+                 utcnow()),
             ).lastrowid
             for i in assignment_items(db, a["id"]):
                 db.execute(
@@ -3048,6 +3070,7 @@ def admin_instancia_crear_global(
     requiere_revision: str = Form(""), pide_propuesta: str = Form(""),
     pide_repo: str = Form(""), usa_vision: str = Form(""), en_plataforma: str = Form(""),
     modalidad: str = Form("digital"), fecha_apertura: str = Form(""), fecha_cierre: str = Form(""),
+    recordar_dias: str = Form(""),
 ):
     user, resp = _require(request, *STAFF)
     if resp:
@@ -3066,8 +3089,8 @@ def admin_instancia_crear_global(
         cur = db.execute(
             "INSERT INTO assignments (edition_id, name, tipo, active, requiere_revision,"
             " pide_propuesta, pide_repo, usa_vision, en_plataforma, modalidad, fecha_apertura,"
-            " fecha_cierre, max_practicas, max_preguntas, created_at)"
-            " VALUES (?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            " fecha_cierre, recordar_dias, max_practicas, max_preguntas, created_at)"
+            " VALUES (?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (curso_id, name, tipo,
              # el multiple choice siempre pasa por una persona: la casilla viaja
              # deshabilitada desde el formulario y no llega marcada
@@ -3077,7 +3100,7 @@ def admin_instancia_crear_global(
              1 if usa_vision == "1" else 0,
              _en_plataforma(tipo, en_plataforma, fecha_cierre)[0],
              modalidad if modalidad in ("digital", "papel", "ambos") else "digital",
-             fecha_apertura.strip(), fecha_cierre.strip(),
+             fecha_apertura.strip(), fecha_cierre.strip(), recordatorios.leer_dias(recordar_dias),
              circ.defectos(tipo)["practicas"], circ.defectos(tipo)["preguntas"], utcnow()),
         )
         aid = cur.lastrowid
@@ -3156,6 +3179,7 @@ def admin_instancia(request: Request, aid: int, leido: dict | None = None):
             "SELECT COUNT(*) n FROM submissions WHERE assignment_id = ?", (aid,)
         ).fetchone()["n"]
         items = assignment_items(db, aid)
+        recordados = recordatorios.enviados(db, assignment)
     with get_db() as db:
         pasos = circ.circuito(db, course, assignment)
     # `leido` es lo que vino de un documento recién subido: se muestra en el formulario
@@ -3171,7 +3195,7 @@ def admin_instancia(request: Request, aid: int, leido: dict | None = None):
         n_entregas=n_entregas, items=items, puntaje_total=items_puntaje_total(items),
         cupos=circ.cupos_de(assignment),
         vinculo_campus=lti.habilitado() and bool(lti_storage.servicios_de_instancia(aid)),
-        pasos=pasos, avance=circ.resumen(pasos), sin_guardar=bool(leido),
+        pasos=pasos, avance=circ.resumen(pasos), sin_guardar=bool(leido), recordados=recordados,
     )
 
 

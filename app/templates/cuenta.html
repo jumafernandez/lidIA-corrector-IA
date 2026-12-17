@@ -86,6 +86,26 @@
 
   {% if user.role == 'student' %}
   <section class="card">
+    <h2>Recordatorios de entrega</h2>
+    <p class="muted small">Lidia te puede escribir unos días antes de que cierre una entrega, si
+    todavía no presentaste la definitiva. Es un solo correo por cierre, a la mañana.</p>
+    <p class="muted small">Sale en las entregas donde el equipo docente lo activó: no esperes el
+    correo para mirar las fechas.</p>
+    <form method="post" action="{{ base }}/cuenta/recordatorios">
+      <p style="margin-bottom: 10px">Hoy están <strong>{{ 'prendidos' if user.quiere_recordatorios else 'apagados' }}</strong>.</p>
+      {% if user.quiere_recordatorios %}
+        <button type="submit" name="quiere" value="0" class="btn small ghost">Apagarlos</button>
+      {% else %}
+        <button type="submit" name="quiere" value="1" class="btn small primary">Prenderlos</button>
+      {% endif %}
+    </form>
+    {% if not user.email %}
+      <p class="muted small" style="margin-top: 12px">Tu cuenta no tiene correo cargado, así que por
+      ahora no hay a dónde mandarlos. Pedile al equipo docente que lo complete.</p>
+    {% endif %}
+  </section>
+
+  <section class="card">
     <h2>Uso de tus entregas en investigación</h2>
     <p class="muted small">El equipo del laboratorio estudia si las devoluciones automáticas ayudan a
     aprender. Para eso necesita analizar entregas reales: qué te devolvió la IA, cuánto lo corrigió

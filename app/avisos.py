@@ -27,7 +27,7 @@ import logging
 import sys
 from datetime import datetime, timedelta, timezone
 
-from . import cierre, emailer
+from . import cierre, emailer, recordatorios
 from .db import AR_TZ, fecha_corta, get_db, init_db, periodo_sql
 
 log = logging.getLogger("lidia.avisos")
@@ -65,8 +65,8 @@ HORA_DESDE, HORA_HASTA = 7, 21
 # no es laxitud: si la corrida de las 20 se pierde —la máquina apagada, un corte—, el aviso
 # del día saldría recién mañana. Con la ventana sale una hora más tarde y se reacomoda solo.
 #
-# Al estudiantado, cuando se haga, le corresponde la hora opuesta: un recordatorio de
-# vencimiento sirve a primera hora, con el día por delante para entregar.
+# Al estudiantado le corresponde la hora opuesta: un recordatorio de vencimiento sirve a
+# primera hora, con el día por delante para entregar. Eso vive en `recordatorios.py`.
 HORA_RESUMEN, VENTANA_RESUMEN = 20, 3
 
 # Cuántas líneas de cada bloque entran en el cuerpo del correo. Pasado eso el correo deja
@@ -323,6 +323,11 @@ def correr(dry_run: bool = False, forzar: bool = False, solo: str = "") -> list[
         # cursada que en esta misma corrida se dio por terminada.
         if not dry_run:
             cerradas = cierre.cerrar(db, ahora)
+            # Se guarda acá y después de cada marca, no todo junto al final: mientras
+            # quede algo sin guardar nadie más puede escribir en la base, y lo que sigue es
+            # una llamada de red por persona. Con un servidor de correo lento, a quien
+            # estuviera entregando en ese momento le fallaba la entrega.
+            db.commit()
             if cerradas:
                 log.info("Cursadas cerradas en esta corrida: %s",
                          ", ".join(c["cursada"] for c in cerradas))
@@ -370,27 +375,13 @@ def correr(dry_run: bool = False, forzar: bool = False, solo: str = "") -> list[
                 db.execute(
                     "UPDATE users SET aviso_ultimo = ?, aviso_firma = ? WHERE id = ?",
                     (ahora.isoformat(timespec="minutes"), firma(p), user["id"]))
+                db.commit()
             salida.append(fila)
     return salida
 
 
-def main(argv=None) -> int:
-    ap = argparse.ArgumentParser(
-        prog="python -m app.avisos",
-        description="Manda a cada docente el estado de sus cursadas, según lo que eligió.")
-    ap.add_argument("--dry-run", action="store_true",
-                    help="dice qué haría y a quién, sin mandar ni anotar nada")
-    ap.add_argument("--forzar", action="store_true",
-                    help="ignora la frecuencia y la franja horaria; para probar")
-    ap.add_argument("--solo", default="", metavar="USUARIO",
-                    help="un solo usuario, por su login")
-    ap.add_argument("--verbose", action="store_true", help="una línea por persona")
-    args = ap.parse_args(argv)
-
-    logging.basicConfig(level=logging.INFO, format="%(message)s")
-    init_db()
+def _docentes(args) -> None:
     filas = correr(dry_run=args.dry_run, forzar=args.forzar, solo=args.solo)
-
     enviados = [f for f in filas if f["enviado"]]
     for f in filas:
         if args.verbose or f["enviado"] or "--dry-run" in f["motivo"]:
@@ -399,7 +390,50 @@ def main(argv=None) -> int:
                   f"{f['pendientes']} para firmar, {f['abiertas']} abiertas - {f['motivo']}")
     if not args.dry_run:
         print(f"{len(enviados)} aviso(s) enviado(s) de {len(filas)} docente(s) revisado(s).")
-    return 0
+
+
+def _estudiantes(args) -> None:
+    filas = recordatorios.correr(dry_run=args.dry_run, forzar=args.forzar, solo=args.solo)
+    if args.dry_run:
+        for linea in recordatorios.informe(filas):
+            print(f"Recordatorio de {linea}")
+        if not filas:
+            print("Recordatorios al estudiantado: ninguna instancia abierta los tiene prendidos.")
+    for f in filas:
+        if args.verbose or f["enviado"]:
+            print(f"{'->' if f['enviado'] else '  '} {f['nombre']} <{f['email'] or 'sin correo'}>:"
+                  f" {f['item']['instancia']} - {f['motivo']}")
+    if not args.dry_run:
+        print(f"{sum(f['enviado'] for f in filas)} recordatorio(s) enviado(s) al estudiantado.")
+
+
+def main(argv=None) -> int:
+    ap = argparse.ArgumentParser(
+        prog="python -m app.avisos",
+        description="Manda a cada docente el estado de sus cursadas, según lo que eligió, y"
+                    " le recuerda el cierre a quien todavía no entregó.")
+    ap.add_argument("--dry-run", action="store_true",
+                    help="dice qué haría y a quién, sin mandar ni anotar nada")
+    ap.add_argument("--forzar", action="store_true",
+                    help="ignora la frecuencia y la franja horaria; para probar. Al"
+                         " estudiantado lo alcanza solo si además se usa --solo")
+    ap.add_argument("--solo", default="", metavar="USUARIO",
+                    help="un solo usuario, por su login")
+    ap.add_argument("--verbose", action="store_true", help="una línea por persona")
+    args = ap.parse_args(argv)
+
+    logging.basicConfig(level=logging.INFO, format="%(message)s")
+    init_db()
+    # Cada parte por su lado: que falle una no puede dejar a la otra sin salir. El código de
+    # salida igual lo cuenta, para que systemd marque la corrida como fallida y se vea.
+    fallo = 0
+    for parte in (_docentes, _estudiantes):
+        try:
+            parte(args)
+        except Exception:  # noqa: BLE001
+            log.exception("Falló una parte de la corrida de avisos (%s)", parte.__name__)
+            fallo = 1
+    return fallo
 
 
 if __name__ == "__main__":

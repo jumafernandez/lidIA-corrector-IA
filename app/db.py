@@ -189,6 +189,18 @@ CREATE TABLE IF NOT EXISTS incidentes (
 );
 CREATE INDEX IF NOT EXISTS idx_incidentes_entrega ON incidentes(submission_id);
 CREATE INDEX IF NOT EXISTS idx_incidentes_persona ON incidentes(user_id, assignment_id);
+
+-- A quién se le recordó ya cada vencimiento. Va por persona Y por instancia: con una sola
+-- marca por persona, el recordatorio de un TP taparía el del siguiente. Y lleva el día del
+-- cierre porque lo que se recuerda es ese vencimiento: si el equipo docente corre la fecha,
+-- la nueva es otra y corresponde avisar una vez más.
+CREATE TABLE IF NOT EXISTS recordatorios (
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    assignment_id INTEGER NOT NULL REFERENCES assignments(id) ON DELETE CASCADE,
+    cierre TEXT NOT NULL,                    -- el último día para entregar, «2026-12-28»
+    enviado_at TEXT NOT NULL,
+    PRIMARY KEY (user_id, assignment_id, cierre)
+);
 """
 
 # Configuración global (transversal). La consigna, rúbrica, indicaciones y cupos
@@ -670,6 +682,19 @@ def init_db():
             # que el equipo docente lo descubra porque alguien no pudo entregar.
             # Vacío = la cerró una persona, o sigue abierta.
             db.execute("ALTER TABLE course_editions ADD COLUMN cerrada_at TEXT NOT NULL DEFAULT ''")
+
+        cols = {r["name"] for r in db.execute("PRAGMA table_info(assignments)")}
+        if "recordar_dias" not in cols:
+            # 034 — Con cuántos días de anticipación se le recuerda el cierre, por correo, a
+            # quien todavía no entregó; 0 es no recordarlo. Las instancias nuevas lo traen
+            # prendido desde el formulario. Las que ya existían quedan en 0 a propósito:
+            # que se actualice el sistema no puede hacerle llegar un correo a nadie.
+            db.execute("ALTER TABLE assignments ADD COLUMN recordar_dias INTEGER NOT NULL DEFAULT 0")
+
+        cols = {r["name"] for r in db.execute("PRAGMA table_info(users)")}
+        if "quiere_recordatorios" not in cols:
+            # 035 — Y cada estudiante puede apagar los suyos desde «Tu cuenta».
+            db.execute("ALTER TABLE users ADD COLUMN quiere_recordatorios INTEGER NOT NULL DEFAULT 1")
 
         # Relleno para las cuentas que ya existían, donde no hay registro de cuándo se
         # fijó la contraseña. Se usa la evidencia de que la persona entró alguna vez:

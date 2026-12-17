@@ -154,6 +154,21 @@
         horas.") }}
         <input type="datetime-local" name="fecha_cierre" value="{{ assignment.fecha_cierre if editando else '' }}">
       </label>
+      <label>Recordatorio por correo
+        {{ info("A quien todavía no presentó la definitiva, Lidia le escribe a las 7 de la mañana, con
+        los días de anticipación que elijas. Sale una sola vez por persona; si después corrés la fecha
+        de cierre, se manda de nuevo para la fecha nueva. Cada estudiante puede apagar los suyos desde
+        su cuenta, y sin fecha de cierre no hay nada que recordar.
+
+        Conviene no mandarlo cuando la entrega no depende del estudiantado: por ejemplo, un examen en
+        papel que cargás vos.") }}
+        <select name="recordar_dias">
+          {% set dias = assignment.recordar_dias if editando else recordar_defecto %}
+          {% for n, rotulo in recordar_opciones.items() %}
+          <option value="{{ n }}" {{ 'selected' if dias == n }}>{{ rotulo }}</option>
+          {% endfor %}
+        </select>
+      </label>
     </div>
 
     <button type="submit" class="btn primary">{{ 'Guardar y volver a la ficha' if editando else 'Crear y pasar a la ficha' }}</button>

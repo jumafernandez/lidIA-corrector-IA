@@ -97,14 +97,14 @@ location /entregas/ {
 
 ## La tarea periódica
 
-Los avisos al equipo docente y el cierre automático de cursadas no viven en la aplicación web: los dispara un comando que conviene correr **una vez por hora**.
+Los avisos al equipo docente, los recordatorios de vencimiento al estudiantado y el cierre automático de cursadas no viven en la aplicación web: los dispara un comando que conviene correr **una vez por hora**.
 
 ```bash
 python -m app.avisos              # cierra lo que corresponda y manda los avisos que toquen
 python -m app.avisos --dry-run --verbose   # dice qué haría, sin tocar ni enviar nada
 ```
 
-Es idempotente: cada frecuencia es un tope que el propio programa controla, así que correrlo seguido no multiplica los correos. Conviene empezar siempre por `--dry-run`, que además es la forma de ver qué cursadas se cerrarían antes de que se cierren.
+Es idempotente: cada frecuencia es un tope que el propio programa controla, y cada recordatorio sale una sola vez, así que correrlo seguido no multiplica los correos. Conviene empezar siempre por `--dry-run`, que además es la forma de ver qué cursadas se cerrarían antes de que se cierren, y qué día le llegaría un recordatorio a cuántas personas.
 
 Con systemd, un `.service` de tipo `oneshot` y un `.timer` que lo dispare:
 
@@ -147,9 +147,10 @@ Se instala con `systemctl enable --now lidia-avisos.timer`. `Persistent=true` re
 
 ## Correo
 
-LidIA manda dos cosas distintas, y las dos dependen de que haya SMTP configurado (ver `.env.example`):
+LidIA manda tres cosas distintas, y las tres dependen de que haya SMTP configurado (ver `.env.example`):
 
 * **La devolución definitiva al estudiante**, cuando el equipo docente la aprueba.
+* **El recordatorio de un vencimiento al estudiante** que todavía no presentó la definitiva, a las 7 de la mañana y una sola vez por cierre. El equipo docente elige en cada instancia con cuántos días de anticipación sale, o que no salga; y cada estudiante puede apagar los suyos en «Tu cuenta». Las instancias nuevas lo traen prendido, tres días antes; las que ya existían al actualizar quedan apagadas hasta que alguien las prenda.
 * **El estado de las cursadas al equipo docente**, con la frecuencia que cada persona elige en «Tu cuenta»:
 
 | Opción | Cuándo sale |

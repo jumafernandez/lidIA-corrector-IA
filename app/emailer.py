@@ -274,7 +274,7 @@ def recuperacion(nombre: str, login: str, enlace: str) -> tuple:
                   enlace, "Elegir mi contraseña")
 
 
-def _tarjeta(numero: int, titulo: str, pie: str) -> str:
+def _tarjeta(numero: int | str, titulo: str, pie: str) -> str:
     """Un número grande con su rótulo. Es lo primero que se ve y a veces lo único que se lee."""
     pie_html = (f'<div style="font-family:{_FUENTE};font-size:12px;color:{_TENUE};'
                 f'margin-top:3px">{pie}</div>' if pie else "")
@@ -402,6 +402,57 @@ def aviso_estado(nombre: str, r: dict, enlace: str) -> tuple:
 
     return _armar(asunto, encabezado, "", "\n".join(txt), "".join(html),
                   enlace, "Ver el detalle")
+
+
+def recordatorio_cierre(nombre: str, r: dict, enlace: str, cuenta: str) -> tuple:
+    """Una entrega cierra en unos días y falta la de esta persona.
+
+    Igual que el aviso al equipo docente: un número, lo que falta y a dónde ir. Lo que
+    falta no es lo mismo para todos, y ahí está lo útil del correo: quien presentó una
+    versión preliminar suele creer que ya entregó.
+    """
+    nombre = (nombre or "").strip()
+    saludo = f"Hola{', ' + nombre if nombre else ''}:"
+    inst, dias, n = r["instancia"], r["dias"], r["preliminares"]
+    cierra = "cierra hoy" if dias <= 0 else "cierra mañana" if dias == 1 else f"cierra en {dias} días"
+
+    ayuda = ""
+    if r["reabierta"]:
+        titulo, dato = "Falta volver a presentarla", "el equipo docente reabrió tu entrega"
+    elif n:
+        titulo = "Falta la definitiva de tu grupo" if r["grupo"] else "Falta tu entrega definitiva"
+        dato = (f"{'ya presentaron' if r['grupo'] else 'ya presentaste'} {n}"
+                f" versi{'ones' if n != 1 else 'ón'} preliminar{'es' if n != 1 else ''}")
+        ayuda = ("Las versiones preliminares no cuentan como entrega: elegí la que quieras dar"
+                 " por buena y marcala como definitiva.")
+    else:
+        titulo = "Falta la entrega de tu grupo" if r["grupo"] else "Falta tu entrega"
+        if r["unica"]:
+            dato = "se entrega una sola vez"
+        else:
+            dato = "todavía no hay ninguna versión presentada"
+            ayuda = ("Estás a tiempo de presentar una versión preliminar, leer la devolución y"
+                     " mejorarla antes de la definitiva.")
+
+    tarjeta = _tarjeta(dias, f"día{'s' if dias != 1 else ''} para entregar", f"cierra {r['cuando']}") \
+        if dias > 0 else _tarjeta("Hoy", "es el último día para entregar", f"cierra {r['cuando']}")
+    ingreso = (f"Si todavía no entraste nunca, tu usuario es {r['usuario']} y la contraseña la"
+               " elegís con «¿Olvidaste tu contraseña?», en la pantalla de ingreso."
+               if r["usuario"] else "")
+    cierre = "Es el único recordatorio de este cierre. Si no querés recibir otros, apagalos en"
+
+    txt = [saludo, "", f"  «{inst}» {cierra}: {r['cuando']}", f"  ! {titulo} - {dato}", ""]
+    txt += [t + "\n" for t in (ayuda, ingreso) if t]
+    txt.append(f"{cierre} «Tu cuenta»{': ' + cuenta if cuenta else '.'}")
+
+    tu_cuenta = f'<a href="{cuenta}" style="color:{_ACENTO}">Tu cuenta</a>' if cuenta else "«Tu cuenta»"
+    html = [f"<p>{escape(saludo)}</p>", f'<div style="margin:2px 0 18px">{tarjeta}</div>',
+            _alerta({"nivel": "urgente", "titulo": titulo, "datos": [dato], "cursada": ""})]
+    html += [f'<p style="margin:14px 0 0">{escape(t)}</p>' for t in (ayuda, ingreso) if t]
+    html.append(f'<p class="chico" style="margin-top:16px">{cierre} {tu_cuenta}.</p>')
+
+    return _armar(f"«{inst}» {cierra} - {r['cursada']}", escape(f"«{inst}» {cierra}"),
+                  r["cursada"], "\n".join(txt), "".join(html), enlace, "Ir a la entrega")
 
 
 def enviar(to_addr: str, mensaje: tuple) -> tuple[bool, str]:
