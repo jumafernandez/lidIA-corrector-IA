@@ -72,11 +72,16 @@
     <label style="font-weight: 400; margin-top: 34px">
       <input type="checkbox" name="active" value="1" {{ 'checked' if course.active }} style="width: auto; margin-right: 8px">
       Cursada abierta (admite entregas nuevas)
-      {{ info("Al cerrar la cursada, el estudiantado sigue viendo sus entregas y devoluciones, pero no puede presentar nada nuevo.") }}
+      {{ info("Al cerrar la cursada, el estudiantado sigue viendo sus entregas y devoluciones, pero no puede presentar nada nuevo. Se cierra sola una semana después del último vencimiento, si no quedó ninguna devolución sin firmar, y eso pasa una sola vez: si la reabrís, no se vuelve a cerrar sola.") }}
+      {% if course.cerrada_at %}<span class="ayuda" style="display:block">
+        {%- if course.active %}Se había cerrado sola el {{ course.cerrada_at[:10] | fecha_corta }}
+        y la reabrieron. No se va a volver a cerrar sola.
+        {%- else %}Se cerró sola el {{ course.cerrada_at[:10] | fecha_corta }}. Marcá la casilla
+        para reabrirla.{% endif %}</span>{% endif %}
     </label>
   </div>
   <div class="grid2">
-    <label>Comienza {{ info("Las fechas son informativas: no cierran nada por sí solas, pero sitúan cada entrega dentro de la cursada, que es lo que después permite analizar cuándo entrega el estudiantado.") }}
+    <label>Comienza {{ info("Sitúan cada entrega dentro de la cursada, que es lo que después permite analizar cuándo entrega el estudiantado. La de fin no cierra las instancias, pero sí cuenta para el cierre automático de la cursada.") }}
       <input type="date" name="fecha_inicio" value="{{ course.fecha_inicio }}">
     </label>
     <label>Termina

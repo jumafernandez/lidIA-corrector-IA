@@ -335,6 +335,12 @@ def aviso_estado(nombre: str, r: dict, enlace: str) -> tuple:
                       else f"un plazo cierra en {cierra} día{'s' if cierra != 1 else ''}")
     elif n_a:
         partes.append(f"{n_a} instancia{'s' if n_a != 1 else ''} abierta{'s' if n_a != 1 else ''}")
+    n_c = r.get("cerradas", 0)
+    if n_c and not partes:
+        # Único caso en que el cierre automático titula el correo: cuando es lo único que
+        # pasó. Si además hay cosas para hacer, el asunto las nombra a ellas y el cierre
+        # queda contado entre las alertas, que es donde corresponde.
+        partes.append(f"{n_c} cursada{'s' if n_c != 1 else ''} cerrada{'s' if n_c != 1 else ''}")
     asunto = "LidIA: " + " - ".join(partes)
     encabezado = "Tus cursadas, de un vistazo"
 
@@ -352,17 +358,19 @@ def aviso_estado(nombre: str, r: dict, enlace: str) -> tuple:
                       f"{n_a} siguen recibiendo entregas"
                       + (f" ({faltan})" if faltan else "")))
 
-    if not cajas:
+    if not cajas and not r["alertas"]:
         # Quien llama decide si hay algo que decir; acá solo se redacta. Un correo con dos
         # ceros no se manda nunca, y es mejor que falle acá y con nombre que armar un
-        # mensaje vacío y mandarlo.
-        raise ValueError("no hay nada que informar: no se arma un aviso sin firmas ni"
-                         " instancias abiertas")
+        # mensaje vacío y mandarlo. Las alertas cuentan: un aviso cuyo único contenido es
+        # que se cerró una cursada sola no tiene números, pero tiene algo que decir.
+        raise ValueError("no hay nada que informar: no se arma un aviso sin números ni"
+                         " alertas")
 
     txt = [saludo, ""]
     for _, linea in cajas:
         txt.append(f"  {linea}")
-    txt.append("")
+    if cajas:
+        txt.append("")
 
     html = [f"<p>{escape(saludo)}</p>"]
     if len(cajas) == 2:
@@ -372,14 +380,17 @@ def aviso_estado(nombre: str, r: dict, enlace: str) -> tuple:
             f'<td width="50%" valign="top" style="padding-right:5px">{cajas[0][0]}</td>'
             f'<td width="50%" valign="top" style="padding-left:5px">{cajas[1][0]}</td>'
             f'</tr></table>')
-    else:
+    elif cajas:
         html.append(f'<div style="margin:2px 0 18px">{cajas[0][0]}</div>')
 
     # --- lo que apremia ---
     if r["alertas"]:
-        txt.append("Lo que apremia:")
+        # Sin números arriba, lo único que trae el aviso es un cierre automático, y eso no
+        # apremia: informa. El rótulo tiene que decir lo que hay abajo.
+        rotulo = "Lo que apremia" if cajas else "Novedades"
+        txt.append(f"{rotulo}:")
         html.append(f'<div style="font-family:{_FUENTE};font-size:13px;font-weight:700;'
-                    f'color:{_TINTA};margin:0 0 9px">Lo que apremia</div>')
+                    f'color:{_TINTA};margin:0 0 9px">{rotulo}</div>')
         for a in r["alertas"]:
             marca = "!" if a["nivel"] == "urgente" else "-"
             txt.append(f"  {marca} {a['titulo']} - " + " - ".join(a["datos"]))

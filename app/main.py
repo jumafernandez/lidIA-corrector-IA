@@ -516,12 +516,24 @@ def home(request: Request):
                   JOIN course_editions ed ON ed.id = a.edition_id
                   JOIN courses c ON c.id = ed.course_id
                  WHERE {filtro} AND a.active = 1 AND a.requiere_revision = 1
+                       AND ed.active = 1 AND COALESCE(ed.fecha_inicio, '') <= ?
                        AND COALESCE(a.fecha_cierre, '') != '' AND a.fecha_cierre >= ?
-                 ORDER BY a.fecha_cierre LIMIT 5""", (*args, hoy)).fetchall()
+                 ORDER BY a.fecha_cierre LIMIT 5""", (*args, hoy, hoy)).fetchall()
 
-        cursadas = []
+        # Qué cursadas pide algo. Esta lista crece sin techo: en unos años van a ser cien,
+        # y una pantalla de inicio que las liste todas deja de responder lo único que vino
+        # a responder, que es qué hay para hacer hoy. Aparece la que tiene trabajo sin
+        # firmar, la que todavía recibe entregas, y la que está transcurriendo. El resto se
+        # cuenta en una línea y vive en Cursos, que tiene filtro por año.
+        con_plazo = {r["edition_id"] for r in db.execute(
+            f"""SELECT DISTINCT a.edition_id FROM assignments a
+                 WHERE {filtro} AND a.active = 1 AND a.requiere_revision = 1
+                       AND COALESCE(a.fecha_cierre, '') != '' AND a.fecha_cierre >= ?""",
+            (*args, hoy))}
+
+        todas, cursadas, ocultas = [], [], 0
         for c in staff_editions(db, user):
-            cursadas.append({
+            fila = {
                 "c": c,
                 "n_est": db.execute("SELECT COUNT(*) n FROM enrollments WHERE edition_id = ?",
                                     (c["id"],)).fetchone()["n"],
@@ -529,12 +541,25 @@ def home(request: Request):
                                      (c["id"],)).fetchone()["n"],
                 "pendientes": sum(1 for p in pendientes
                                   if p["materia"] == c["materia"] and p["periodo"] == c["periodo"]),
-            })
+            }
+            todas.append(fila)
+            # Una cursada que todavía no empezó no está en curso por más que no tenga fecha
+            # de fin: sin este reparo, la que se prepara con meses de anticipación figura
+            # como si estuviera dictándose. Sin fecha de inicio se la da por empezada,
+            # porque no hay dato que diga lo contrario y no es cosa de inventarlo.
+            en_curso = ((c["fecha_inicio"] or "")[:10] <= hoy
+                        and (c["fecha_fin"] or "9999")[:10] >= hoy)
+            # `active` manda sobre todo lo demás: una cursada cerrada, a mano o por el
+            # cierre automático, no vuelve al inicio aunque haya quedado algo sin firmar.
+            if c["active"] and (fila["pendientes"] or c["id"] in con_plazo or en_curso):
+                cursadas.append(fila)
+            else:
+                ocultas += 1
 
         # Cosas que degradan la corrección sin que nadie se entere. Solo las ve quien puede
         # resolverlas: la coordinación en todo el laboratorio, el docente en lo suyo.
         avisos = []
-        sin_programa = [x["c"] for x in cursadas
+        sin_programa = [x["c"] for x in todas
                         if x["c"]["active"] and not (x["c"]["programa"] or "").strip()]
         if sin_programa:
             avisos.append({
@@ -566,7 +591,7 @@ def home(request: Request):
                 })
 
     return render(request, "home.html", pendientes=pendientes, cursadas=cursadas,
-                  porvencer=porvencer, avisos=avisos, es_coord=es_coord)
+                  porvencer=porvencer, avisos=avisos, es_coord=es_coord, ocultas=ocultas)
 
 
 @app.get("/login", response_class=HTMLResponse)
@@ -2589,6 +2614,9 @@ async def admin_curso_post(request: Request, cid: int):
                     f"/admin/cursos/{cid}",
                     err=f"«{course['materia']}» ya tiene una cursada «{etiqueta}» en {anio}.",
                 )
+            # `cerrada_at` no se toca acá a propósito: es lo que impide que el cierre
+            # automático vuelva a cerrar, una hora después, una cursada que alguien acaba
+            # de reabrir a mano.
             db.execute(
                 "UPDATE course_editions SET anio = ?, etiqueta = ?, active = ?, fecha_inicio = ?,"
                 " fecha_fin = ? WHERE id = ?",

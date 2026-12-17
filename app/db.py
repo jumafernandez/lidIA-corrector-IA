@@ -660,6 +660,17 @@ def init_db():
             # distinguir una entrega nueva de la misma cola de ayer.
             db.execute("ALTER TABLE users ADD COLUMN aviso_firma TEXT NOT NULL DEFAULT ''")
 
+        cols = {r["name"] for r in db.execute("PRAGMA table_info(course_editions)")}
+        if "cerrada_at" not in cols:
+            # 033 — Cuándo se cerró sola una cursada. `active` ya decía si estaba abierta,
+            # pero cerrarla era un acto manual que nadie hacía: la cursada terminaba, el
+            # plazo vencía, y quedaba abierta para siempre ensuciando toda pantalla que
+            # liste cursadas. Ahora se cierra sola cuando venció todo y no quedó nada sin
+            # firmar, y esta fecha es lo que permite decirlo —«se cerró el 3/2»— en vez de
+            # que el equipo docente lo descubra porque alguien no pudo entregar.
+            # Vacío = la cerró una persona, o sigue abierta.
+            db.execute("ALTER TABLE course_editions ADD COLUMN cerrada_at TEXT NOT NULL DEFAULT ''")
+
         # Relleno para las cuentas que ya existían, donde no hay registro de cuándo se
         # fijó la contraseña. Se usa la evidencia de que la persona entró alguna vez:
         # haber usado un enlace, tener sesión, o haber entregado algo. Quien no tiene

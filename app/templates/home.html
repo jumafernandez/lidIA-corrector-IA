@@ -12,6 +12,11 @@
         esperando corrección{{ ' en el laboratorio' if es_coord }}.
       {% elif cursadas %}
         No hay entregas esperando corrección{{ ' en ninguna cursada' if es_coord }}. Todo al día.
+      {% elif ocultas %}
+        {# Hay cursadas, pero ninguna pide nada: sin este caso el saludo diría que no hay
+           ninguna, que es falso, y mandaría a crear una cursada que ya existe. #}
+        No hay nada esperando corrección{{ ' en el laboratorio' if es_coord }}, y ninguna
+        cursada tiene plazos abiertos.
       {% elif es_coord %}
         Todavía no hay cursadas cargadas en el laboratorio.
       {% else %}
@@ -94,8 +99,19 @@
       </a>
     {% endfor %}
   </div>
+  {% if ocultas %}
+    <p class="muted small" style="margin:10px 0 0">{{ ocultas }} cursada{{ 's' if ocultas != 1 }}
+    más sin nada pendiente, cerrada{{ 's' if ocultas != 1 }} o todavía sin empezar.
+    <a href="{{ base }}/admin/cursos">Verlas todas</a>.</p>
+  {% endif %}
   {% else %}
-    {% if es_coord %}
+    {% if ocultas %}
+      {# Hay cursadas, pero ninguna pide nada ahora mismo. Decir «no hay ninguna» acá sería
+         sencillamente falso, y mandaría a crear una que ya existe. #}
+      <p class="muted">{% if es_coord %}Ninguna de las {{ ocultas }} cursadas del laboratorio
+      tiene{% else %}Ninguna de tus {{ ocultas }} cursadas tiene{% endif %} algo pendiente ni
+      plazos abiertos. <a href="{{ base }}/admin/cursos">Verlas todas</a>.</p>
+    {% elif es_coord %}
       <p class="muted">Todavía no hay ninguna cursada. Creá la primera desde
       <a href="{{ base }}/admin/cursos/nuevo">Nueva cursada</a>.</p>
     {% else %}

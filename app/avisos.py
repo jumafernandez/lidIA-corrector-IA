@@ -25,9 +25,9 @@ import argparse
 import hashlib
 import logging
 import sys
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
-from . import emailer
+from . import cierre, emailer
 from .db import AR_TZ, fecha_corta, get_db, init_db, periodo_sql
 
 log = logging.getLogger("lidia.avisos")
@@ -129,19 +129,25 @@ def abiertas_de(db, ids, hoy: str):
     return [f for f in filas if f["entregaron"] < f["inscriptos"]]
 
 
-def panorama(db, user) -> dict:
+def panorama(db, user, ahora: datetime | None = None) -> dict:
     """Lo que este docente tendría para hacer hoy, con sus cursadas y no con todas."""
     from .db import teacher_edition_ids
+    ahora = ahora or datetime.now(AR_TZ)
     ids = teacher_edition_ids(db, user)
-    hoy = datetime.now(AR_TZ).date().isoformat()
+    # Qué cursadas suyas se cerraron solas desde la última vez que se le escribió. A quien
+    # nunca recibió un aviso se le cuentan las de la última semana: no tiene sentido
+    # estrenar la función contándole cierres de hace meses.
+    desde = (user["aviso_ultimo"] or "").strip() or (
+        ahora - timedelta(days=7)).isoformat(timespec="minutes")
     return {
         "pendientes": pendientes_de(db, ids),
-        "abiertas": abiertas_de(db, ids, hoy),
+        "abiertas": abiertas_de(db, ids, ahora.date().isoformat()),
+        "cerradas": cierre.cerradas_desde(db, ids, desde),
     }
 
 
 def hay_algo(p: dict) -> bool:
-    return bool(p["pendientes"] or p["abiertas"])
+    return bool(p["pendientes"] or p["abiertas"] or p["cerradas"])
 
 
 def firma(p: dict) -> str:
@@ -154,6 +160,7 @@ def firma(p: dict) -> str:
         return ""
     partes = [f"p{r['id']}" for r in p["pendientes"]]
     partes += [f"a{r['id']}:{r['entregaron']}/{r['inscriptos']}" for r in p["abiertas"]]
+    partes += [f"c{r['id']}" for r in p["cerradas"]]
     return hashlib.sha256("|".join(partes).encode("utf-8")).hexdigest()[:16]
 
 
@@ -236,16 +243,19 @@ def resumen(p: dict, ahora: datetime) -> dict:
             "entregaron": r["entregaron"], "inscriptos": r["inscriptos"],
         })
 
+    cerradas = [{"cursada": f"{r['materia']} {r['periodo']}",
+                 "cuando": fecha_corta((r["cerrada_at"] or "")[:10])} for r in p["cerradas"]]
+
     plazos = [a["dias"] for a in abiertas if a["dias"] is not None]
-    datos = {
+    return {
         "para_firmar": len(p["pendientes"]),
         "espera_max": esperas[0] if esperas else 0,
         "abiertas": len(abiertas),
         "cierra_en": min(plazos) if plazos else None,
         "faltan": sum(a["faltan"] for a in abiertas),
-        "alertas": _alertas(abiertas, esperas),
+        "cerradas": len(cerradas),
+        "alertas": _alertas(abiertas, esperas, cerradas),
     }
-    return datos
 
 
 # Días a partir de los cuales una firma pendiente deja de ser «lo de ayer». Una semana es
@@ -256,7 +266,7 @@ DEMORA = 7
 INMINENTE = 7
 
 
-def _alertas(abiertas: list, esperas: list) -> list[dict]:
+def _alertas(abiertas: list, esperas: list, cerradas: list) -> list[dict]:
     """Lo que apremia, telegráfico: un título y los datos sueltos al lado.
 
     Es lo único que el correo argumenta, y lo argumenta sin oraciones: quien lo abre en el
@@ -293,6 +303,11 @@ def _alertas(abiertas: list, esperas: list) -> list[dict]:
                 "nivel": "aviso", "titulo": a["instancia"], "cursada": a["cursada"],
                 "datos": ["sin fecha de cierre", cuenta],
             })
+    for c in cerradas:
+        avisos.append({
+            "nivel": "aviso", "titulo": c["cursada"], "cursada": "",
+            "datos": [f"se cerró sola el {c['cuando']}", "ya no recibe entregas"],
+        })
     return (urgentes + avisos)[:TOPE]
 
 
@@ -303,6 +318,20 @@ def correr(dry_run: bool = False, forzar: bool = False, solo: str = "") -> list[
     salida = []
     ahora = datetime.now(AR_TZ)
     with get_db() as db:
+        # Antes de mirar nada: las cursadas terminadas se cierran solas. Va primero a
+        # propósito, para que el resumen no nombre como abierta una instancia de una
+        # cursada que en esta misma corrida se dio por terminada.
+        if not dry_run:
+            cerradas = cierre.cerrar(db, ahora)
+            if cerradas:
+                log.info("Cursadas cerradas en esta corrida: %s",
+                         ", ".join(c["cursada"] for c in cerradas))
+        else:
+            cerradas = cierre.candidatas(db, ahora.date().isoformat())
+            for c in cerradas:
+                log.info("Se cerraría sola: %s (último vencimiento %s) - no se tocó:"
+                         " --dry-run", c["cursada"], c["ultima"])
+
         cond = "AND login = ?" if solo else ""
         args = (solo,) if solo else ()
         gente = db.execute(
