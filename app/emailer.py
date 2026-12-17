@@ -15,6 +15,7 @@ la muestra como corresponde y los clientes que no la soportan siguen viendo el t
 import os
 import re
 import smtplib
+from html import escape
 from email.message import EmailMessage
 
 import markdown as md_lib
@@ -275,6 +276,125 @@ def recuperacion(nombre: str, login: str, enlace: str) -> tuple:
     return _armar("Tu enlace para entrar a LidIA", "Elegí tu contraseña",
                   "", txt, html,
                   enlace, "Elegir mi contraseña")
+
+
+def _tarjeta(numero: int, titulo: str, pie: str) -> str:
+    """Un número grande con su rótulo. Es lo primero que se ve y a veces lo único que se lee."""
+    pie_html = (f'<div style="font-family:{_FUENTE};font-size:12px;color:{_TENUE};'
+                f'margin-top:3px">{pie}</div>' if pie else "")
+    return (
+        f'<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"'
+        f' style="background:#f0f7fa;border:1px solid #d8e9ef;border-radius:12px">'
+        f'<tr><td style="padding:14px 16px">'
+        f'<div style="font-family:{_FUENTE};font-size:34px;font-weight:700;color:{_ACENTO};'
+        f'line-height:1">{numero}</div>'
+        f'<div style="font-family:{_FUENTE};font-size:13px;font-weight:700;color:{_TINTA};'
+        f'margin-top:4px">{titulo}</div>{pie_html}'
+        f'</td></tr></table>'
+    )
+
+
+def _alerta(a: dict) -> str:
+    """Una línea de lo que apremia: el título, los datos al lado, el color diciendo cuánto."""
+    urgente = a["nivel"] == "urgente"
+    fondo, barra, color = (("#fff4cc", _AMARILLO, "#7a5200") if urgente
+                           else ("#eef7fa", _CIAN, "#0a5f73"))
+    datos = "".join(
+        f'<span style="color:{color};opacity:.45;padding:0 7px">-</span>{escape(d)}'
+        for d in a["datos"])
+    cursada = (f'<div style="font-size:12px;color:{color};opacity:.75;margin-top:2px">'
+               f'{escape(a["cursada"])}</div>' if a["cursada"] else "")
+    return (
+        f'<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"'
+        f' style="margin:0 0 8px"><tr>'
+        f'<td width="4" style="background:{barra};font-size:0;line-height:0">&nbsp;</td>'
+        f'<td style="background:{fondo};padding:10px 14px;font-family:{_FUENTE};'
+        f'font-size:14px;line-height:1.45;color:{color}">'
+        f'<strong style="color:{color}">{escape(a["titulo"])}</strong>{datos}{cursada}'
+        f'</td></tr></table>'
+    )
+
+
+def aviso_estado(nombre: str, r: dict, enlace: str) -> tuple:
+    """El estado de las cursadas de un docente: dos números y lo que apremia.
+
+    No trae la lista de entregas ni de estudiantes a propósito. El correo sirve para
+    decidir si hay que entrar, y para eso alcanzan un número y una alerta; el detalle está
+    en la aplicación, que es además donde se puede hacer algo con él.
+    """
+    nombre = (nombre or "").strip()
+    saludo = f"Hola{', ' + nombre if nombre else ''}:"
+    n_f, n_a = r["para_firmar"], r["abiertas"]
+    cierra = r["cierra_en"]
+
+    partes = []
+    if n_f:
+        partes.append(f"{n_f} para firmar")
+    if cierra is not None and cierra <= 7:
+        partes.append("un plazo cierra hoy" if cierra == 0
+                      else f"un plazo cierra en {cierra} día{'s' if cierra != 1 else ''}")
+    elif n_a:
+        partes.append(f"{n_a} instancia{'s' if n_a != 1 else ''} abierta{'s' if n_a != 1 else ''}")
+    asunto = "LidIA: " + " - ".join(partes)
+    encabezado = "Tus cursadas, de un vistazo"
+
+    # --- los dos números ---
+    espera = (f"la más vieja, hace {r['espera_max']} día{'s' if r['espera_max'] != 1 else ''}"
+              if r["espera_max"] else "todas de hoy")
+    faltan = (f"falta{'n' if r['faltan'] != 1 else ''} {r['faltan']} entrega"
+              f"{'s' if r['faltan'] != 1 else ''}" if r["faltan"] else "")
+    cajas = []
+    if n_f:
+        cajas.append((_tarjeta(n_f, "esperan tu firma", espera),
+                      f"{n_f} esperan tu firma ({espera})"))
+    if n_a:
+        cajas.append((_tarjeta(n_a, "siguen recibiendo entregas", faltan),
+                      f"{n_a} siguen recibiendo entregas"
+                      + (f" ({faltan})" if faltan else "")))
+
+    if not cajas:
+        # Quien llama decide si hay algo que decir; acá solo se redacta. Un correo con dos
+        # ceros no se manda nunca, y es mejor que falle acá y con nombre que armar un
+        # mensaje vacío y mandarlo.
+        raise ValueError("no hay nada que informar: no se arma un aviso sin firmas ni"
+                         " instancias abiertas")
+
+    txt = [saludo, ""]
+    for _, linea in cajas:
+        txt.append(f"  {linea}")
+    txt.append("")
+
+    html = [f"<p>{escape(saludo)}</p>"]
+    if len(cajas) == 2:
+        html.append(
+            f'<table role="presentation" width="100%" cellpadding="0" cellspacing="0"'
+            f' border="0" style="margin:2px 0 18px"><tr>'
+            f'<td width="50%" valign="top" style="padding-right:5px">{cajas[0][0]}</td>'
+            f'<td width="50%" valign="top" style="padding-left:5px">{cajas[1][0]}</td>'
+            f'</tr></table>')
+    else:
+        html.append(f'<div style="margin:2px 0 18px">{cajas[0][0]}</div>')
+
+    # --- lo que apremia ---
+    if r["alertas"]:
+        txt.append("Lo que apremia:")
+        html.append(f'<div style="font-family:{_FUENTE};font-size:13px;font-weight:700;'
+                    f'color:{_TINTA};margin:0 0 9px">Lo que apremia</div>')
+        for a in r["alertas"]:
+            marca = "!" if a["nivel"] == "urgente" else "-"
+            txt.append(f"  {marca} {a['titulo']} - " + " - ".join(a["datos"]))
+            if a["cursada"]:
+                txt.append(f"      {a['cursada']}")
+            html.append(_alerta(a))
+        txt.append("")
+
+    cierre_txt = ("El detalle está en LidIA. Este aviso lo pediste vos y lo podés cambiar o"
+                  " apagar cuando quieras, en «Tu cuenta».")
+    txt.append(cierre_txt)
+    html.append(f'<p class="chico" style="margin-top:16px">{cierre_txt}</p>')
+
+    return _armar(asunto, encabezado, "", "\n".join(txt), "".join(html),
+                  enlace, "Ver el detalle")
 
 
 def enviar(to_addr: str, mensaje: tuple) -> tuple[bool, str]:

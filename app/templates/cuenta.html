@@ -55,6 +55,35 @@
     </form>
   </section>
 
+  {% if user.role in ('admin', 'docente') %}
+  {# Mientras la cursada corre, el estado se ve al entrar. El problema aparece después:
+     terminan las clases, el plazo de entrega sigue abierto semanas más, y ya nadie entra
+     a mirar. Esto manda ese mismo panorama por correo, con la frecuencia que elija cada
+     quien. En ninguna de las opciones se escribe si no hay nada pendiente. #}
+  <section class="card">
+    <h2>Avisos del estado de tus cursadas</h2>
+    <p class="muted small">Lidia te puede escribir con las devoluciones que esperan tu firma y
+    las instancias que siguen recibiendo entregas. Sirve sobre todo cuando la cursada ya
+    terminó y el plazo de entrega sigue corriendo: ahí el estado no lo mira nadie.</p>
+    <p class="muted small">Si no hay nada pendiente no te escribe, en ninguna de las opciones.</p>
+    <form method="post" action="{{ base }}/cuenta/avisos">
+      {% for clave, f in frecuencias.items() %}
+        <label style="font-weight: 400">
+          <input type="radio" name="frecuencia" value="{{ clave }}"
+                 {{ 'checked' if (user.aviso_frecuencia or 'nunca') == clave }}
+                 style="width: auto; margin-right: 8px">
+          <strong>{{ f.rotulo }}</strong>{{ info(f.detalle) }}
+        </label>
+      {% endfor %}
+      <button type="submit" class="btn primary" style="margin-top: 14px">Guardar</button>
+    </form>
+    {% if not user.email %}
+      <p class="muted small" style="margin-top: 12px">Tu cuenta no tiene correo cargado, así que
+      por ahora no hay a dónde mandarlo. Pedile a coordinación que lo complete.</p>
+    {% endif %}
+  </section>
+  {% endif %}
+
   {% if user.role == 'student' %}
   <section class="card">
     <h2>Uso de tus entregas en investigación</h2>

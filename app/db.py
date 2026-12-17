@@ -647,6 +647,19 @@ def init_db():
                 "UPDATE users SET ultimo_ingreso = COALESCE("
                 " (SELECT MAX(s.created_at) FROM sessions s WHERE s.user_id = users.id), '')")
 
+        cols = {r["name"] for r in db.execute("PRAGMA table_info(users)")}
+        if "aviso_frecuencia" not in cols:
+            # 032 — Cada cuánto acepta que Lidia le escriba con el estado de sus cursadas.
+            # El inicio ya muestra lo que falta hacer, pero solo lo ve quien entra, y
+            # justamente cuando la cursada terminó y las entregas siguen abiertas nadie
+            # entra. Arranca en 'nunca' a propósito: un sistema que empieza a mandar correo
+            # el día que se actualiza no es una mejora, es una sorpresa.
+            db.execute("ALTER TABLE users ADD COLUMN aviso_frecuencia TEXT NOT NULL DEFAULT 'nunca'")
+            db.execute("ALTER TABLE users ADD COLUMN aviso_ultimo TEXT NOT NULL DEFAULT ''")
+            # Firma de lo último informado. Sin esto, «solo cuando hay novedades» no puede
+            # distinguir una entrega nueva de la misma cola de ayer.
+            db.execute("ALTER TABLE users ADD COLUMN aviso_firma TEXT NOT NULL DEFAULT ''")
+
         # Relleno para las cuentas que ya existían, donde no hay registro de cuándo se
         # fijó la contraseña. Se usa la evidencia de que la persona entró alguna vez:
         # haber usado un enlace, tener sesión, o haber entregado algo. Quien no tiene

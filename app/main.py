@@ -19,7 +19,8 @@ from fastapi.responses import (FileResponse, PlainTextResponse, HTMLResponse, JS
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
-from . import (archivos, auth, choice as choice_mod, circuito as circ, claves,
+from . import (archivos, auth, avisos as avisos_mod, choice as choice_mod,
+               circuito as circ, claves,
                examen as examen_mod, intentos,
                investigacion, lti, lti_storage, modelos, repos)
 from .db import (ahora_local, all_courses, anio_actual, momento_apertura, momento_cierre,
@@ -502,16 +503,9 @@ def home(request: Request):
         else:
             filtro, args = _course_cond("a.edition_id", ids)
 
-        pendientes = db.execute(
-            f"""SELECT s.id, s.created_at, u.full_name AS alumno, a.name AS instancia,
-                       c.name AS materia, {periodo_sql('ed')} AS periodo, s.error
-                  FROM submissions s
-                  JOIN users u ON u.id = s.user_id
-                  JOIN assignments a ON a.id = s.assignment_id
-                  JOIN course_editions ed ON ed.id = a.edition_id
-                  JOIN courses c ON c.id = ed.course_id
-                 WHERE {filtro} AND s.kind = 'final' AND s.status = 'pendiente'
-                 ORDER BY s.created_at""", args).fetchall()
+        # La misma consulta que usa el aviso por correo: si acá y en el correo la cola de
+        # firmas saliera de dos lugares distintos, tarde o temprano dirían cifras distintas.
+        pendientes = avisos_mod.pendientes_de(db, ids)
 
         porvencer = db.execute(
             f"""SELECT a.id, a.name, a.fecha_cierre, c.name AS materia, {periodo_sql('ed')} AS periodo,
@@ -706,7 +700,7 @@ def cuenta(request: Request):
     user = auth.current_user(request)
     if not user:
         return redirect("/login")
-    return render(request, "cuenta.html")
+    return render(request, "cuenta.html", frecuencias=avisos_mod.FRECUENCIAS)
 
 
 @app.post("/cuenta/clave")
@@ -748,6 +742,32 @@ def cuenta_consentimiento(request: Request, consent: str = Form("")):
             "UPDATE users SET consent = ?, consent_at = ? WHERE id = ?", (valor, utcnow(), user["id"])
         )
     return redirect("/cuenta", msg="Listo, guardamos tu decisión. Podés cambiarla cuando quieras.")
+
+
+@app.post("/cuenta/avisos")
+def cuenta_avisos(request: Request, frecuencia: str = Form("nunca")):
+    """Cada cuánto acepta que Lidia le escriba con el estado de sus cursadas.
+
+    La marca del último aviso se borra al cambiar la frecuencia: quien la prende quiere
+    saber qué hay ahora, no esperar a que venza el plazo que le quedó del ajuste anterior.
+    """
+    user = auth.current_user(request)
+    if not user:
+        return redirect("/login")
+    if user["role"] not in STAFF:
+        return redirect("/cuenta")
+    if frecuencia not in avisos_mod.FRECUENCIAS:
+        return redirect("/cuenta", err="Esa frecuencia no existe.")
+    with get_db() as db:
+        db.execute("UPDATE users SET aviso_frecuencia = ?, aviso_ultimo = '',"
+                   " aviso_firma = '' WHERE id = ?", (frecuencia, user["id"]))
+    if frecuencia == "nunca":
+        return redirect("/cuenta", msg="Listo, no te vamos a escribir con el estado de tus cursadas.")
+    if not (user["email"] or "").strip():
+        return redirect("/cuenta", err="Guardamos tu preferencia, pero tu cuenta no tiene correo"
+                                       " cargado: pedile a coordinación que lo complete.")
+    return redirect("/cuenta", msg="Listo, te vamos a avisar "
+                                   f"{avisos_mod.FRECUENCIAS[frecuencia]['frase']}.")
 
 
 AVATAR_MIMES = {"image/jpeg", "image/png", "image/webp"}
