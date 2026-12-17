@@ -70,7 +70,7 @@
     {% set es_choice = assignment.tipo == 'choice' %}
     <p class="muted small">{{ 'La opción correcta de cada pregunta es material interno: el estudiante nunca la ve.'
       if es_choice else
-      'Las respuestas esperadas son material interno: el estudiante nunca las ve, y Lidia solo las revela en la corrección final (en las prácticas señala el error y orienta el repaso sin dar la solución).' }}</p>
+      'Las respuestas esperadas son material interno: el estudiante nunca las ve, y Lidia solo las revela en la corrección definitiva.' }}</p>
     <div class="campo">
       <div class="row-between">
         <label style="margin: 0">Preguntas <span class="muted small">— cada una con {{ 'sus opciones, cuál es la correcta' if es_choice else 'su respuesta esperada' }} y su puntaje</span></label>

@@ -586,7 +586,7 @@ def home(request: Request):
             if sin_correo:
                 avisos.append({
                     "texto": f"{sin_correo} estudiante{'s' if sin_correo != 1 else ''} sin correo"
-                             " cargado: no recibe la devolución final por mail.",
+                             f" cargado: no recibe{'n' if sin_correo != 1 else ''} la devolución definitiva por mail.",
                     "url": "/admin/estudiantes", "accion": "Ver estudiantes",
                 })
 
@@ -1472,7 +1472,7 @@ async def entregar(
         if kind == "practica" and practicas_usadas(db, user["id"], assignment_id) >= assignment["max_practicas"]:
             return redirect(back, err="Ya usaste todas tus devoluciones. Podés presentar la entrega definitiva.")
         if kind == "final" and final_activa(db, user["id"], assignment_id):
-            return redirect(back, err="Ya tenés una entrega final en curso.")
+            return redirect(back, err="Ya tenés una entrega definitiva en curso.")
         if assignment["modalidad"] == "papel" and origen != "foto":
             return redirect(back, err="Esta instancia se entrega en papel: subí las fotos de tu hoja.")
 
@@ -1696,7 +1696,7 @@ async def entregar_fotos(
         if kind == "practica" and practicas_usadas(db, user["id"], assignment_id) >= assignment["max_practicas"]:
             return redirect(back, err="Ya usaste todas tus devoluciones. Podés presentar la entrega definitiva.")
         if kind == "final" and final_activa(db, user["id"], assignment_id):
-            return redirect(back, err="Ya tenés una entrega final en curso.")
+            return redirect(back, err="Ya tenés una entrega definitiva en curso.")
 
     try:
         imagenes = await _leer_fotos(fotos)
@@ -3446,7 +3446,7 @@ async def admin_docente_post(request: Request, uid: int):
             if n:
                 return redirect(
                     f"/admin/docentes/{uid}",
-                    err=f"Firmó {n} corrección{'es' if n != 1 else ''} final{'es' if n != 1 else ''}: "
+                    err=f"Firmó {n} {'correcciones definitivas' if n != 1 else 'corrección definitiva'}: "
                         "su validación es parte del historial y no se puede eliminar. Deshabilitalo.",
                 )
             db.execute("DELETE FROM users WHERE id = ?", (uid,))
@@ -3986,7 +3986,7 @@ async def admin_papel_leer(
         if final_activa(db, alumno_id, aid):
             return redirect(
                 volver,
-                err=f"{alumno['full_name']} ya tiene una entrega final en curso para esta instancia.",
+                err=f"{alumno['full_name']} ya tiene una entrega definitiva en curso para esta instancia.",
             )
 
     try:
@@ -4029,7 +4029,7 @@ async def admin_papel_registrar(
         if not alumno:
             return redirect(volver, err="Ese estudiante no está inscripto en la cursada.")
         if final_activa(db, alumno_id, aid):
-            return redirect(volver, err=f"{alumno['full_name']} ya tiene una entrega final en curso.")
+            return redirect(volver, err=f"{alumno['full_name']} ya tiene una entrega definitiva en curso.")
         cfg = assignment_cfg(db, curso, assignment)
 
     tele = {}

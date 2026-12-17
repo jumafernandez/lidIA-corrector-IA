@@ -112,8 +112,8 @@
     </form>
     {% endif %}
   {% elif user.active and course.active %}
-    <p class="muted">Podés hacer este trabajo en grupo. Cargá el DNI de tus compañeros y quedan los tres —vos incluido—
-    con el mismo cupo y la misma devolución.</p>
+    <p class="muted">Podés hacer este trabajo en grupo. Cargá el DNI de tus compañeros: todo el grupo
+    comparte el mismo cupo y la misma devolución.</p>
     <form method="post" action="{{ base }}/panel/instancia/{{ assignment.id }}/grupo">
       <label>DNI de tus compañeros
         <input name="companeros" required placeholder="30123456, 28987654">
@@ -293,7 +293,7 @@
         {% if ultima.original_filename %}- {{ ultima.original_filename }}{% endif %}
         - <a href="{{ base }}/entrega/{{ ultima.id }}">ver su devolución</a></p>
       <form method="post" action="{{ base }}/entrega/{{ ultima.id }}/final"
-            data-confirm="Vas a presentar esa versión como entrega definitiva, con la devolución que ya tiene. Es tu entrega final. ¿Confirmás?">
+            data-confirm="Vas a presentar esa versión como entrega definitiva, con la devolución que ya tiene. Es tu entrega definitiva. ¿Confirmás?">
         <button type="submit" class="btn accent">Marcar esa versión como definitiva</button>
       </form>
       {% if entregas|length > 1 %}

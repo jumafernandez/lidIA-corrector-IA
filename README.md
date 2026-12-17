@@ -6,9 +6,9 @@ Lidia es la asistente del equipo docente: cada estudiante le entrega una versió
 
 ## El flujo
 
-1. **Devoluciones de práctica** — cada estudiante tiene un cupo por instancia de evaluación (default **3**). Cada una evalúa una *entrega completa*: no es un chat de avances; presentar algo inmaduro también consume el intento (y esa es parte de la lección).
+1. **Versiones preliminares** — cada estudiante tiene un cupo por instancia de evaluación (default **3**). Cada una evalúa una *entrega completa*: no es un chat de avances; presentar algo inmaduro también consume el intento (y esa es parte de la lección).
 2. **Preguntas aclaratorias** — sobre cada devolución, hasta **3** preguntas (default). Lidia aclara su devolución pero no evalúa contenido nuevo ni reescribe el trabajo: eso es para la próxima entrega.
-3. **Entrega final** — no consume prácticas. La IA propone una devolución que **solo ven los docentes**; un docente la edita/aprueba y recién ahí le llega al estudiante (en la app y por correo si hay SMTP configurado). También puede *reabrir* la entrega para pedir una nueva versión.
+3. **Entrega definitiva** — no consume ese cupo ni se vuelve a corregir: es la versión que el estudiante marca, con la devolución que ya leyó. En los exámenes es la única entrega, y su corrección **solo la ven los docentes** hasta que la validan. Un docente la edita/aprueba y recién ahí le llega firmada al estudiante (en la app y por correo si hay SMTP configurado). También puede *reabrir* la entrega para pedir una nueva versión.
 
 ## Cursos, instancias de evaluación y tipos
 
@@ -16,7 +16,7 @@ Lidia es la asistente del equipo docente: cada estudiante le entrega una versió
 * **Instancias de evaluación** — cada curso tiene las que necesite (TP1, parcial, trabajo final…), cada una con su consigna, su material de corrección y sus cupos. Nacen como *borrador* (invisibles) y se activan cuando están listas. **Las configuran los docentes del curso.**
 * **Tipos de instancia**:
   * *Trabajo abierto* — se evalúa contra consigna + rúbrica (sin nota numérica; devolución formativa por criterio).
-  * *Examen escrito* — preguntas como ítems, cada una con su respuesta esperada y su **puntaje**. En las prácticas Lidia señala el error y orienta el repaso **sin revelar la respuesta**; en la corrección final revela cada respuesta correcta y propone una calificación por puntaje.
+  * *Examen escrito* — preguntas como ítems, cada una con su respuesta esperada y su **puntaje**. Se entrega una sola vez: la corrección revela cada respuesta correcta y propone una calificación por puntaje.
   * *Multiple choice* — preguntas con opciones y clave por ítem, y **una única oportunidad de entrega**, corregida contra la clave con calificación sugerida y firma docente.
 * **Exámenes en papel** 📷 — en escrito y multiple choice, el estudiante puede subir **fotos de su examen resuelto a mano** (hasta 6, JPG/PNG). Un modelo con visión lo transcribe fielmente (sin corregir nada) y el estudiante **revisa la lectura antes de confirmar**: nada se registra ni consume cupo hasta ese momento. La transcripción no se edita — lo que vale es el papel, que el docente conserva para cotejar.
 * **Cuenta propia** — cualquier usuario cambia su contraseña desde su nombre en la barra superior. La contraseña inicial generada se muestra en la ficha (docente o estudiante) hasta que la persona la cambia.
@@ -56,7 +56,7 @@ LLM_MODEL=gpt-4.1-mini
 
 En `.env.example` hay ejemplos para Gemini (capa gratuita), Claude, DeepSeek y **Ollama local** (si la universidad prefiere que ningún dato salga a terceros). Ojo: `uvicorn` solo lee el `.env` con `--env-file .env` (en Docker lo inyecta compose).
 
-**Costo estimado** con `gpt-4.1-mini`: una devolución completa ronda los 15–20 k tokens de entrada y ~1,5 k de salida → **~1 centavo de dólar**. Dos cohortes completas (55 estudiantes × 3 prácticas + preguntas + final) difícilmente superen los **US$ 3–5** en total.
+**Costo estimado** con `gpt-4.1-mini`: una devolución completa ronda los 15–20 k tokens de entrada y ~1,5 k de salida → **~1 centavo de dólar**. Dos cohortes completas (55 estudiantes × 3 preliminares + preguntas + definitiva) difícilmente superen los **US$ 3–5** en total.
 
 ## Docker
 
@@ -142,7 +142,7 @@ Se instala con `systemctl enable --now lidia-avisos.timer`. `Persistent=true` re
 
 LidIA manda dos cosas distintas, y las dos dependen de que haya SMTP configurado (ver `.env.example`):
 
-* **La devolución final al estudiante**, cuando el equipo docente la aprueba.
+* **La devolución definitiva al estudiante**, cuando el equipo docente la aprueba.
 * **El estado de las cursadas al equipo docente**, con la frecuencia que cada persona elige en «Tu cuenta»:
 
 | Opción | Cuándo sale |
