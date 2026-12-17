@@ -44,15 +44,30 @@ FRECUENCIAS = {
                   "detalle": "Cuando entra una entrega nueva o cambia algo. Nunca dos"
                              " correos en menos de 6 horas."},
     "diario": {"rotulo": "Un resumen por día", "horas": 20,
-               "frase": "como mucho una vez por día",
-               "detalle": "Una vez por día, y solo si hay algo pendiente."},
-    "semanal": {"rotulo": "Un resumen por semana", "horas": 144,
-                "frase": "como mucho una vez por semana",
-                "detalle": "Una vez por semana, y solo si hay algo pendiente."},
+               "frase": "como mucho una vez por día, al cierre del día",
+               "detalle": "Al cierre del día, y solo si hay algo pendiente."},
+    # 156 h son seis días y medio, no siete: con siete justos, la corrida del séptimo día
+    # caería unos minutos antes de cumplirlos y el aviso se correría un día en cada vuelta
+    # hasta desarmar la cadencia. Con medio día de margen cae siempre en el mismo día.
+    "semanal": {"rotulo": "Un resumen por semana", "horas": 156,
+                "frase": "como mucho una vez por semana, al cierre del día",
+                "detalle": "Al cierre del día, una vez por semana, y solo si hay algo"
+                           " pendiente."},
 }
 
-# Franja en la que se manda, hora de Buenos Aires.
+# Franja en la que puede salir un aviso por novedad, hora de Buenos Aires. Fuera de eso no
+# hay nada que alguien pueda hacer con lo que el correo cuenta.
 HORA_DESDE, HORA_HASTA = 7, 21
+
+# Los resúmenes salen al cierre del día. Dos razones: el servidor de correo es el de toda
+# la universidad y a esa hora está descargado, y lo que llegó durante la jornada ya está
+# todo contado, así que el resumen no queda viejo a media mañana. La ventana de tres horas
+# no es laxitud: si la corrida de las 20 se pierde —la máquina apagada, un corte—, el aviso
+# del día saldría recién mañana. Con la ventana sale una hora más tarde y se reacomoda solo.
+#
+# Al estudiantado, cuando se haga, le corresponde la hora opuesta: un recordatorio de
+# vencimiento sirve a primera hora, con el día por delante para entregar.
+HORA_RESUMEN, VENTANA_RESUMEN = 20, 3
 
 # Cuántas líneas de cada bloque entran en el cuerpo del correo. Pasado eso el correo deja
 # de ser un aviso y pasa a ser un listado, que es lo que la aplicación ya hace mejor: lo
@@ -161,8 +176,14 @@ def toca(user, p: dict, ahora: datetime) -> tuple[bool, str]:
         return False, "no tiene correo cargado"
     if not hay_algo(p):
         return False, "no hay nada para contar"
-    if not HORA_DESDE <= ahora.hour < HORA_HASTA:
-        return False, f"fuera de la franja de envío ({HORA_DESDE} a {HORA_HASTA} h)"
+
+    # Cada frecuencia tiene su momento: la novedad vale cuando se puede hacer algo con
+    # ella, el resumen cuando el día ya está cerrado.
+    if frec == "novedades":
+        if not HORA_DESDE <= ahora.hour < HORA_HASTA:
+            return False, f"fuera de la franja de envío ({HORA_DESDE} a {HORA_HASTA} h)"
+    elif not HORA_RESUMEN <= ahora.hour < HORA_RESUMEN + VENTANA_RESUMEN:
+        return False, (f"los resúmenes salen al cierre del día, desde las {HORA_RESUMEN} h")
 
     minimo = FRECUENCIAS[frec]["horas"]
     anterior = _desde_iso(user["aviso_ultimo"])
