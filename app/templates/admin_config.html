@@ -7,6 +7,10 @@
 <div class="stats">
   <div class="stat"><b style="font-size:1rem">{{ modelo.model }}</b>
     <span>{{ 'modelo conectado' if modelo.configured else 'SIN CONECTAR — modo demo' }} - {{ modelo.base_url }}</span></div>
+  {% if fotos.model != modelo.model %}
+  <div class="stat"><b style="font-size:1rem">{{ fotos.model }}</b>
+    <span>{{ 'lee las fotos de los exámenes' if fotos.configured else 'SIN CONECTAR — no puede leer fotos' }} - {{ fotos.base_url }}</span></div>
+  {% endif %}
   <div class="stat"><b style="font-size:1rem">{{ 'Sí' if smtp_ok else 'No' }}</b>
     <span>correo saliente (SMTP) configurado</span></div>
 </div>

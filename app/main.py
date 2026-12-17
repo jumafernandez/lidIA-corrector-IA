@@ -1,6 +1,8 @@
 """LidIA — devoluciones formativas con IA. LICDIA - UNLu."""
+import asyncio
 import csv
 import difflib
+import functools
 import html
 import io
 import json
@@ -11,8 +13,8 @@ from datetime import datetime, timezone
 from urllib.parse import quote
 from zoneinfo import ZoneInfo
 
-import markdown as md_lib
-from fastapi import FastAPI, File, Form, Request, UploadFile
+import anyio
+from fastapi import Depends, FastAPI, File, Form, Request, UploadFile
 from fastapi.responses import (FileResponse, PlainTextResponse, HTMLResponse, JSONResponse,
                                RedirectResponse,
                                Response, StreamingResponse)
@@ -43,6 +45,7 @@ from .llm import (LLMError, answer_question, criterios_de, explicar_errores,
                   nota_de_niveles, nota_de_puntajes, puntuar_examen,
                   revisar_integridad, separar_niveles, split_items, transcribe_images,
                   transcribir_hojas)
+from .texto import md
 
 BASE_DIR = os.path.dirname(__file__)
 # prefijo bajo el que se sirve la app detrás del proxy (ej.: /entregas). Vacío en local.
@@ -56,26 +59,6 @@ templates.env.globals["desvio_correo"] = desvio
 AR_TZ = ZoneInfo("America/Argentina/Buenos_Aires")
 STAFF = ("admin", "docente")
 LOGIN_RE = re.compile(r"^[a-zA-Z0-9._-]{3,32}$")
-
-
-# Un bloque de código cercado, o un trozo entre comillas simples. Se los aparta antes de
-# neutralizar el HTML porque adentro markdown ya escapa solo, y hacerlo dos veces convertía
-# un «if a < b» entregado por un estudiante en «if a &lt; b» a la vista.
-CODIGO_MD = re.compile(r"(^```.*?^```|`[^`\n]+`)", re.M | re.S)
-
-
-def md(text: str) -> str:
-    """Markdown → HTML, con el HTML crudo neutralizado.
-
-    Lo que se renderiza acá lo escribió otra persona —un trabajo entregado, una consigna, una
-    devolución—, así que ninguna etiqueta suya puede llegar viva a la página. Se neutraliza
-    solo la prosa: en el código, escapar de nuevo lo que markdown ya escapó rompe el código.
-    Y no es una hipótesis: la salida de un notebook trae cosas como «<Figure size 1600x1200>»,
-    que no es HTML pero lo parece, y sin esto se comía todo lo que venía después.
-    """
-    partes = CODIGO_MD.split(text or "")
-    safe = "".join(p if i % 2 else p.replace("<", "&lt;") for i, p in enumerate(partes))
-    return md_lib.markdown(safe, extensions=["extra", "sane_lists"])
 
 
 def fecha(value: str) -> str:
@@ -99,6 +82,46 @@ templates.env.filters["nombre_pila"] = first_name
 templates.env.filters["fecha_corta"] = fecha_corta
 log = logging.getLogger("lidia")
 app.include_router(lti.router)
+
+# El modelo tarda hasta un minuto en contestar, y leer un PDF largo o bajar un repositorio
+# lleva varios segundos. Esa espera va en otro hilo, para que LidIA siga atendiendo al resto,
+# y con un cupo propio: si a todo un curso se le vence el examen en el mismo minuto, las
+# correcciones hacen cola entre ellas y no dejan sin hilos a las páginas.
+CORRECCIONES_A_LA_VEZ = 30
+_cupo = None
+
+
+async def en_otro_hilo(funcion, *args, **kwargs):
+    global _cupo
+    if _cupo is None:
+        _cupo = anyio.CapacityLimiter(CORRECCIONES_A_LA_VEZ)
+    return await anyio.to_thread.run_sync(functools.partial(funcion, *args, **kwargs),
+                                          limiter=_cupo)
+
+
+# Dos envíos a la vez de la misma persona —un doble clic, o recargar el examen cuando el reloj
+# ya lo está entregando— mirarían el cupo antes de que el otro lo use, así que pasan de a uno.
+# En un TP grupal el cupo es del grupo, y el turno también. El equipo docente comparte el
+# suyo: dos personas pueden cargar el examen del mismo estudiante.
+_TURNOS: dict = {}
+
+
+async def un_envio_por_vez(request: Request):
+    user = auth.current_user(request)
+    aid, sid = (request.path_params.get(x) for x in ("aid", "sid"))
+    if not aid and not sid:
+        aid = (await request.form()).get("assignment_id")
+    quien = "docentes"
+    if user and user["role"] == "student":
+        with get_db() as db:
+            if sid:
+                sub = db.execute("SELECT assignment_id FROM submissions WHERE id = ?",
+                                 (sid,)).fetchone()
+                aid = sub["assignment_id"] if sub else None
+            grupo = grupo_de(db, user["id"], aid)
+        quien = f"grupo {grupo['id']}" if grupo else user["id"]
+    async with _TURNOS.setdefault((quien, str(aid)), asyncio.Lock()):
+        yield
 
 
 @app.middleware("http")
@@ -714,7 +737,7 @@ def salud():
     # que nunca llega: sin esto, la única forma de descubrirlo es que falle en manos de
     # una persona. `desvio` avisa si los correos se están desviando a una casilla de
     # pruebas, que en producción no debería pasar nunca.
-    return {"ok": True, "modelo": model_info(),
+    return {"ok": True, "modelo": model_info(), "fotos": model_info(fotos=True),
             "correo": {"configurado": smtp_configured(), "desvio": desvio()}}
 
 
@@ -1195,7 +1218,8 @@ def _examen_contexto(db, user, aid):
     return assignment, course, assignment_items(db, aid)
 
 
-@app.get("/examen/{aid}", response_class=HTMLResponse)
+@app.get("/examen/{aid}", response_class=HTMLResponse,
+         dependencies=[Depends(un_envio_por_vez)])
 def examen(request: Request, aid: int):
     """El espacio donde se rinde."""
     user, resp = _require(request, "student")
@@ -1327,7 +1351,7 @@ def _detalle_incidente(cuantas: int) -> str:
     return "" if cuantas <= 1 else f"Es la {cuantas}.ª vez en este examen."
 
 
-@app.post("/examen/{aid}/entregar")
+@app.post("/examen/{aid}/entregar", dependencies=[Depends(un_envio_por_vez)])
 async def examen_entregar(request: Request, aid: int):
     """Entrega lo guardado. La pantalla también la llama sola cuando se acaba el tiempo."""
     user, resp = _require(request, "student")
@@ -1351,8 +1375,10 @@ async def examen_entregar(request: Request, aid: int):
     if cierre and ahora_local() > _mas_gracia(cierre):
         # Vencido: se entrega igual, porque lo guardado es del estudiante y ya estaba
         # antes de la hora. Lo que no se acepta después del cierre es escribir más.
-        return _examen_cerrar(user, assignment, course, items, cfg, respuestas, vencido=True)
-    return _examen_cerrar(user, assignment, course, items, cfg, respuestas, vencido=False)
+        return await en_otro_hilo(_examen_cerrar, user, assignment, course, items, cfg,
+                                  respuestas, vencido=True)
+    return await en_otro_hilo(_examen_cerrar, user, assignment, course, items, cfg,
+                              respuestas, vencido=False)
 
 
 def _mas_gracia(cierre: str) -> str:
@@ -1421,7 +1447,7 @@ def _examen_cerrar(user, assignment, course, items, cfg, respuestas, vencido: bo
     return redirect(f"/entrega/{sid}", msg=entregada + " Queda en revisión del equipo docente.")
 
 
-@app.post("/entregar")
+@app.post("/entregar", dependencies=[Depends(un_envio_por_vez)])
 async def entregar(
     request: Request,
     kind: str = Form(...),
@@ -1505,12 +1531,12 @@ async def entregar(
                 return redirect(back, err=(
                     "Esta instancia se corrige mirando el documento, así que la entrega tiene "
                     "que ser un PDF. Exportá tu trabajo a PDF y volvé a subirlo."))
-            work_text, truncated = extract_text(filename, data)
+            work_text, truncated = await en_otro_hilo(extract_text, filename, data)
             imagenes = contar_imagenes(filename, data)
             if assignment["usa_vision"]:
                 # Las páginas reemplazan al texto: mandar las dos cosas sería pagar dos
                 # veces por el mismo contenido.
-                paginas, total_paginas = paginas_de_pdf(data)
+                paginas, total_paginas = await en_otro_hilo(paginas_de_pdf, data)
         elif texto.strip():
             work_text, truncated = texto.strip(), False
             if origen == "foto":
@@ -1534,7 +1560,8 @@ async def entregar(
     propuesta_text = ""
     if assignment["pide_propuesta"] and propuesta and propuesta.filename:
         try:
-            propuesta_text, _ = extract_text(propuesta.filename, await propuesta.read())
+            propuesta_text, _ = await en_otro_hilo(
+                extract_text, propuesta.filename, await propuesta.read())
         except ExtractionError as exc:
             return redirect(back, err=f"No se pudo leer la propuesta adjunta: {exc}")
     sin_propuesta = bool(assignment["pide_propuesta"] and not propuesta_text.strip())
@@ -1547,7 +1574,7 @@ async def entregar(
     repo_resumen = ""
     if assignment["pide_repo"] and repo_url:
         try:
-            cfg["repo_texto"], resumen = repos.traer(repo_url)
+            cfg["repo_texto"], resumen = await en_otro_hilo(repos.traer, repo_url)
             repo_resumen = json.dumps(resumen, ensure_ascii=False)
         except repos.RepoError as exc:
             return redirect(back, err=f"No se pudo leer el repositorio: {exc}")
@@ -1555,7 +1582,7 @@ async def entregar(
     # Revisión de integridad: una pasada aparte, solo sobre el material del estudiante.
     # Si el mismo llamado que puede ser manipulado fuera el que reporta la manipulación,
     # el reporte no valdría nada.
-    alerta = revisar_integridad("\n\n".join(
+    alerta = await en_otro_hilo(revisar_integridad, "\n\n".join(
         x for x in (work_text, propuesta_text, cfg.get("repo_texto", "")) if x))
 
     tele = {}
@@ -1563,17 +1590,16 @@ async def entregar(
     niveles = []
     try:
         if assignment["tipo"] == "choice":
-            feedback, model, tele, nota_calculada = _corregir_choice(
-                cfg, first_name(user["full_name"]), work_text, marcadas)
+            feedback, model, tele, nota_calculada = await en_otro_hilo(
+                _corregir_choice, cfg, first_name(user["full_name"]), work_text, marcadas)
         else:
             if paginas:
                 cfg = {**cfg, "por_imagen": True, "paginas_totales": total_paginas,
                        "paginas_enviadas": len(paginas),
                        "paginas_omitidas": max(0, total_paginas - len(paginas))}
-            feedback, model, tele = generate_feedback(
-                cfg, first_name(user["full_name"]), user["profile"] or "", work_text, kind,
-                truncated, paginas
-            )
+            feedback, model, tele = await en_otro_hilo(
+                generate_feedback, cfg, first_name(user["full_name"]), user["profile"] or "",
+                work_text, kind, truncated, paginas)
         # Los niveles por criterio vienen al final de la devolución, en un bloque aparte:
         # se guardan como dato y se quitan del texto que lee la persona.
         feedback, niveles = separar_niveles(feedback, criterios_de(cfg.get("rubrica", "")))
@@ -1634,7 +1660,7 @@ async def entregar(
         # Es la única entrega que admite la instancia, así que el circuito se cierra acá
         # mismo: se calcula la calificación y, si nadie tiene que firmarla, queda firme.
         firma_sola = not assignment["requiere_revision"] and not error
-        nota = _asentar_nota(sid, cfg, firma_sola)
+        nota = await en_otro_hilo(_asentar_nota, sid, cfg, firma_sola)
         if firma_sola:
             cuanto = _cuanto_nota(assignment, nota)
             return redirect(f"/entrega/{sid}", msg=(
@@ -1703,7 +1729,7 @@ async def entregar_fotos(
     except ValueError as exc:
         return redirect(back, err=str(exc))
     try:
-        textos = transcribir_hojas(imagenes)
+        textos = await en_otro_hilo(transcribir_hojas, imagenes)
     except LLMError as exc:
         return redirect(back, err=f"No se pudo leer el examen (no se consumió tu intento). {exc}")
     # Las fotos y su lectura quedan en espera: la pantalla siguiente las muestra hoja por
@@ -1761,7 +1787,7 @@ async def entregar_fotos_rehacer(request: Request, token: str, n: int, foto: Upl
     except ValueError as exc:
         return redirect(volver, err=str(exc))
     try:
-        texto = transcribir_hojas(imagenes)[0]
+        texto = (await en_otro_hilo(transcribir_hojas, imagenes))[0]
     except LLMError as exc:
         return redirect(volver, err=f"No se pudo leer la hoja. {exc}")
     mime, datos = imagenes[0]
@@ -1902,7 +1928,7 @@ def entrega_foto(request: Request, sid: int, n: int):
     return HTMLResponse("No encontrada", status_code=404)
 
 
-@app.post("/entrega/{sid}/final")
+@app.post("/entrega/{sid}/final", dependencies=[Depends(un_envio_por_vez)])
 def promover_a_final(request: Request, sid: int):
     """Presenta una versión ya corregida como entrega definitiva.
 
@@ -2048,7 +2074,7 @@ async def valorar(request: Request, sid: int):
     return redirect(f"/entrega/{sid}", msg="Gracias: tu valoración nos ayuda a mejorar las devoluciones.")
 
 
-@app.post("/entrega/{sid}/pregunta")
+@app.post("/entrega/{sid}/pregunta", dependencies=[Depends(un_envio_por_vez)])
 def pregunta(request: Request, sid: int, question: str = Form(...)):
     user, resp = _require(request, "student")
     if resp:
@@ -2668,8 +2694,8 @@ async def admin_instancia_importar(request: Request, aid: int, archivo: UploadFi
     if not archivo or not archivo.filename:
         return redirect(volver, err="Elegí el archivo del examen para importar.")
     try:
-        texto, _ = extract_text(archivo.filename, await archivo.read())
-        items = split_items(texto, assignment["tipo"])
+        texto, _ = await en_otro_hilo(extract_text, archivo.filename, await archivo.read())
+        items = await en_otro_hilo(split_items, texto, assignment["tipo"])
     except (ExtractionError, LLMError) as exc:
         return redirect(volver, err=f"No se pudieron importar las preguntas. {exc}")
 
@@ -3994,7 +4020,7 @@ async def admin_papel_leer(
     except ValueError as exc:
         return redirect(volver, err=str(exc))
     try:
-        textos = transcribir_hojas(imagenes)
+        textos = await en_otro_hilo(transcribir_hojas, imagenes)
     except LLMError as exc:
         return redirect(volver, err=f"No se pudo leer el examen. {exc}")
     # Las fotos quedan en espera y se guardan con la entrega al registrarla, igual que
@@ -4005,7 +4031,7 @@ async def admin_papel_leer(
                   n_fotos=len(imagenes), token=token)
 
 
-@app.post("/admin/instancias/{aid}/papel/registrar")
+@app.post("/admin/instancias/{aid}/papel/registrar", dependencies=[Depends(un_envio_por_vez)])
 async def admin_papel_registrar(
     request: Request, aid: int, alumno_id: int = Form(...), texto: str = Form(...),
     fotos_n: int = Form(0), token: str = Form(""),
@@ -4034,9 +4060,9 @@ async def admin_papel_registrar(
 
     tele = {}
     try:
-        feedback, model, tele = generate_feedback(
-            cfg, first_name(alumno["full_name"]), alumno["profile"] or "", texto, "final", False
-        )
+        feedback, model, tele = await en_otro_hilo(
+            generate_feedback, cfg, first_name(alumno["full_name"]), alumno["profile"] or "",
+            texto, "final", False)
         error = ""
     except LLMError as exc:
         feedback, model, error = "", "", str(exc)
@@ -4066,7 +4092,7 @@ async def admin_papel_registrar(
     # Que la haya cargado el equipo docente cambia quién la subió, no cuánto vale ni por
     # qué circuito pasa.
     firma_sola = not assignment["requiere_revision"]
-    nota = _asentar_nota(sid, cfg, firma_sola)
+    nota = await en_otro_hilo(_asentar_nota, sid, cfg, firma_sola)
     aviso = f" Ojo: no se pudo generar la propuesta de corrección ({error})" if error else ""
     if firma_sola:
         cuanto = f" Calificación: {_num_nota(nota)}." if nota is not None else ""
@@ -4084,7 +4110,8 @@ def admin_config(request: Request):
         return resp
     with get_db() as db:
         cfg = get_config(db)
-    return render(request, "admin_config.html", cfg=cfg, modelo=model_info(), smtp_ok=smtp_configured())
+    return render(request, "admin_config.html", cfg=cfg, modelo=model_info(),
+                  fotos=model_info(fotos=True), smtp_ok=smtp_configured())
 
 
 @app.post("/admin/config")

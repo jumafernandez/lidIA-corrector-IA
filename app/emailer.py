@@ -18,7 +18,7 @@ import smtplib
 from html import escape
 from email.message import EmailMessage
 
-import markdown as md_lib
+from .texto import md
 
 
 def smtp_configured() -> bool:
@@ -182,10 +182,6 @@ Laboratorio de Investigación en Ciencia de Datos e Inteligencia Artificial
     return asunto, txt, html
 
 
-def _md(texto: str) -> str:
-    return md_lib.markdown(texto or "", extensions=["extra", "sane_lists"])
-
-
 def _sin_md(texto: str) -> str:
     """Markdown a texto legible: saca los asteriscos y numerales que en un mail estorban."""
     t = re.sub(r"^#{1,6}\s*", "", texto or "", flags=re.M)
@@ -210,7 +206,7 @@ def devolucion_aprobada(alumno: str, course, assignment, feedback_md: str, nota=
     return _armar(
         asunto, f"Devolución de «{inst}»", cursada,
         f"{intro}{nota_txt}\n\n{'-' * 44}\n\n{_sin_md(feedback_md)}",
-        f"<p>{intro}</p>{nota_html}<div class=\"dev\">{_md(feedback_md)}</div>",
+        f"<p>{intro}</p>{nota_html}<div class=\"dev\">{md(feedback_md)}</div>",
         _app_url("/panel"), "Ver la devolución en LidIA",
     )
 
@@ -222,7 +218,7 @@ def entrega_reabierta(alumno: str, course, assignment, motivo: str = "") -> tupl
     intro = (f"Hola {alumno}: el equipo docente reabrió tu entrega de «{inst}». "
              f"Podés corregirla y volver a presentarla.")
     extra_txt = f"\n\nComentario del equipo docente:\n{motivo}" if motivo else ""
-    extra_html = (f'<div class="dev">{_md(motivo)}</div>' if motivo else "")
+    extra_html = (f'<div class="dev">{md(motivo)}</div>' if motivo else "")
 
     return _armar(
         f"Reabrimos tu entrega de «{inst}» — {cursada}" if cursada else f"Reabrimos tu entrega de «{inst}»",

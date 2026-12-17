@@ -41,22 +41,29 @@ El `seed.py` crea el usuario de coordinación y **genera su contraseña al azar,
 vez**; con `--demo` agrega además un curso de ejemplo con tres estudiantes de prueba (omitilo en una
 instalación real). Abrí http://localhost:8080 y entrá con esas credenciales.
 
-Sin `LLM_API_KEY` la app corre en **modo demo**: todo el flujo funciona con devoluciones de ejemplo,
+Sin la clave del modelo la app corre en **modo demo**: todo el flujo funciona con devoluciones de ejemplo,
 ideal para mostrar la herramienta sin costo.
 
 ## Conectar un modelo real
 
-Copiá `.env.example` a `.env` y completá (API compatible con OpenAI, proveedor a elección):
+Copiá `.env.example` a `.env` y completá. El nombre del modelo decide el proveedor: los `claude-…` van por la API de Anthropic y todos los demás por una API compatible con la de OpenAI. Pueden convivir dos, uno que corrige y otro que lee las fotos de los exámenes en papel:
 
 ```
+# corrige, propone la nota y responde las preguntas
+LLM_MODEL=claude-opus-5-5
+ANTHROPIC_API_KEY=sk-ant-...
+
+# transcribe las fotos de los exámenes en papel
+LLM_MODEL_FOTOS=gpt-4.1-mini
 LLM_BASE_URL=https://api.openai.com/v1
 LLM_API_KEY=sk-...
-LLM_MODEL=gpt-4.1-mini
 ```
 
-En `.env.example` hay ejemplos para Gemini (capa gratuita), Claude, DeepSeek y **Ollama local** (si la universidad prefiere que ningún dato salga a terceros). Ojo: `uvicorn` solo lee el `.env` con `--env-file .env` (en Docker lo inyecta compose).
+`LLM_MODEL_FOTOS` es opcional: sin ella, `LLM_MODEL` hace las dos cosas. Los trabajos que se corrigen mirando sus páginas los ve siempre el modelo que escribe la devolución.
 
-**Costo estimado** con `gpt-4.1-mini`: una devolución completa ronda los 15–20 k tokens de entrada y ~1,5 k de salida → **~1 centavo de dólar**. Dos cohortes completas (55 estudiantes × 3 preliminares + preguntas + definitiva) difícilmente superen los **US$ 3–5** en total.
+En `.env.example` hay ejemplos para Gemini (capa gratuita), DeepSeek y **Ollama local** (si la universidad prefiere que ningún dato salga a terceros). Ojo: `uvicorn` solo lee el `.env` con `--env-file .env` (en Docker lo inyecta compose).
+
+**Costo estimado** con `gpt-4.1-mini`: una devolución completa ronda los 15–20 k tokens de entrada y ~1,5 k de salida → **~1 centavo de dólar**. Dos cohortes completas (55 estudiantes × 3 preliminares + preguntas + definitiva) difícilmente superen los **US$ 3–5** en total. Con `claude-opus-5-5`, medido con trabajos reales, cada devolución cuesta **~13 centavos** y tarda unos 45 segundos.
 
 ## Docker
 
@@ -186,11 +193,12 @@ El estudiantado decide en «Tu cuenta» si sus entregas pueden usarse; sin ese c
 
 * El **DNI nunca se envía al modelo**: es solo identificador de acceso local.
 * Al modelo van: el texto del trabajo, el nombre de pila (desactivable en Configuración para anonimizar por completo) y el perfil de corrección.
+* Con dos proveedores, las fotos de un examen van solo al que las lee; al que corrige le llega la transcripción.
 * Con un proveedor externo, el texto del trabajo sale de la universidad; si eso es un problema, la app funciona igual apuntando `LLM_BASE_URL` a un modelo alojado por la propia institución (Ollama u otro endpoint compatible).
 
 ## Antes de producción
 
-Este es un prototipo pensado para demo interna. Para producción: cambiar la contraseña de coordinación y `SESSION`-cookies detrás de HTTPS; quitar la columna `initial_password` (existe solo para repartir credenciales la primera vez); agregar CSRF tokens y rate-limiting; respaldar `data/lidia.db`; y mover la generación de devoluciones a una cola si el curso crece (hoy el pedido se procesa durante el request, ~30–90 s).
+Este es un prototipo pensado para demo interna. Para producción: cambiar la contraseña de coordinación y `SESSION`-cookies detrás de HTTPS; quitar la columna `initial_password` (existe solo para repartir credenciales la primera vez); agregar CSRF tokens y rate-limiting; respaldar `data/lidia.db`; y mover la generación de devoluciones a una cola si el curso crece (hoy cada una se procesa durante el request, hasta un minuto, y se corrigen hasta 30 a la vez).
 
 ---
 

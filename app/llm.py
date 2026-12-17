@@ -1,25 +1,160 @@
-"""Cliente de modelo de lenguaje (API compatible con OpenAI) y armado del prompt."""
+"""Cliente de modelo de lenguaje y armado del prompt.
+
+El nombre del modelo decide el camino: los «claude-…» van por el SDK de Anthropic y todos
+los demás por una API compatible con la de OpenAI. Pueden convivir dos proveedores, uno que
+corrige y otro que lee las fotos: ver `model_info`.
+"""
 import base64
+import io
 import json
+import logging
 import os
 import secrets
 import re
 import textwrap
 import time
 
-DEMO_NOTICE = "⚠️ **MODO DEMO** — no hay un modelo conectado (falta `LLM_API_KEY`). Esta devolución es un ejemplo fijo para probar el flujo."
+log = logging.getLogger("lidia")
+
+DEMO_NOTICE = "⚠️ **MODO DEMO** — no hay un modelo conectado (falta su clave en el `.env`). Esta devolución es un ejemplo fijo para probar el flujo."
 
 
 class LLMError(Exception):
     pass
 
 
-def model_info() -> dict:
+def model_info(fotos: bool = False) -> dict:
+    """Qué modelo atiende un pedido: el que corrige o, con `fotos`, el que lee.
+
+    `LLM_MODEL` corrige. `LLM_MODEL_FOTOS` es opcional y transcribe las fotos de los exámenes
+    en papel; sin él, las lee el mismo que corrige. Los trabajos que se corrigen mirando sus
+    páginas no son lectura sino corrección: ahí el que mira es el que escribe la devolución.
+    """
+    modelo = os.environ.get("LLM_MODEL", "gpt-4.1-mini")
+    if fotos:
+        modelo = os.environ.get("LLM_MODEL_FOTOS") or modelo
+    if modelo.startswith("claude"):
+        return {"base_url": "https://api.anthropic.com", "model": modelo,
+                "configured": bool(os.environ.get("ANTHROPIC_API_KEY"))}
     return {
         "base_url": os.environ.get("LLM_BASE_URL", "https://api.openai.com/v1"),
-        "model": os.environ.get("LLM_MODEL", "gpt-4.1-mini"),
+        "model": modelo,
         "configured": bool(os.environ.get("LLM_API_KEY")),
     }
+
+
+def _pedir(mensajes: list, tope: int, espera: int, temperatura: float = 0.3,
+           esfuerzo: str = "medium", esquema: dict | None = None,
+           fotos: bool = False) -> tuple[str, str, dict]:
+    """Una llamada al modelo. Devuelve (texto, modelo_usado, telemetría) o lanza LLMError.
+
+    Los mensajes llegan siempre en el formato de OpenAI, con el del sistema primero.
+    `tope` y `temperatura` son de ese camino; Claude no los usa y regula con `esfuerzo`.
+    """
+    info = model_info(fotos)
+    comenzo = time.monotonic()
+    try:
+        if info["model"].startswith("claude"):
+            return _pedir_a_claude(info["model"], mensajes, espera, esfuerzo, esquema, comenzo)
+        from openai import OpenAI
+
+        client = OpenAI(base_url=info["base_url"], api_key=os.environ["LLM_API_KEY"],
+                        timeout=espera)
+        extra = ({"response_format": {"type": "json_schema", "json_schema": esquema}}
+                 if esquema else {})
+        resp = client.chat.completions.create(
+            model=info["model"], temperature=temperatura, max_tokens=tope,
+            messages=mensajes, **extra)
+        texto = (resp.choices[0].message.content or "").strip()
+    except LLMError:
+        raise
+    except Exception as exc:  # noqa: BLE001
+        raise LLMError(f"El proveedor del modelo devolvió un error: {exc}") from exc
+    return texto, info["model"], _telemetria(resp, comenzo)
+
+
+# Lo que Claude piensa antes de contestar cuenta adentro del tope, así que esto no es el
+# largo de la respuesta: es el freno para que una corrección no pase los cinco minutos que
+# espera el servidor web. Medido, la devolución más larga usó menos de 6.000.
+TOPE_CLAUDE = 16000
+
+
+def _pedir_a_claude(modelo: str, mensajes: list, espera: int, esfuerzo: str,
+                    esquema: dict | None, comenzo: float) -> tuple[str, str, dict]:
+    """El mismo pedido, por el SDK de Anthropic.
+
+    Va en streaming aunque el texto se use recién completo: así la conexión no queda muda
+    durante el minuto que puede tardar, y el proxy de la universidad no la corta.
+    `fallbacks` hace que, si los filtros del modelo rechazan un trabajo por error, conteste
+    otro modelo de Claude; el que haya contestado es el que queda registrado.
+    """
+    import anthropic
+
+    config = {"effort": esfuerzo}
+    if esquema:
+        config["format"] = {"type": "json_schema", "schema": esquema["schema"]}
+    client = anthropic.Anthropic(api_key=os.environ["ANTHROPIC_API_KEY"], timeout=espera)
+    with client.beta.messages.stream(
+        model=modelo, max_tokens=TOPE_CLAUDE, output_config=config,
+        system=mensajes[0]["content"],
+        messages=[{"role": m["role"], "content": _contenido_claude(m["content"])}
+                  for m in mensajes[1:]],
+        betas=["server-side-fallback-2026-07-01"], fallbacks="default",
+    ) as respuesta:
+        resp = respuesta.get_final_message()
+    # Estos dos llegan como respuesta normal, no como error: sin mirarlos, se guardaría una
+    # devolución vacía o por la mitad como si estuviera bien.
+    if resp.stop_reason == "refusal":
+        raise LLMError("El modelo no aceptó responder sobre este material.")
+    if resp.stop_reason == "max_tokens":
+        raise LLMError("La respuesta del modelo salió cortada.")
+    texto = "".join(b.text for b in resp.content if b.type == "text").strip()
+    return texto, resp.model, {
+        "tokens_in": resp.usage.input_tokens,
+        "tokens_out": resp.usage.output_tokens,
+        "latencia_ms": int((time.monotonic() - comenzo) * 1000),
+        # Con el mismo nombre que usa el otro camino, para que la exportación tenga uno solo.
+        "finish_reason": "stop" if resp.stop_reason == "end_turn" else resp.stop_reason,
+    }
+
+
+def _contenido_claude(contenido):
+    """Pasa el contenido de un mensaje del formato de OpenAI al de Anthropic."""
+    if isinstance(contenido, str):
+        return contenido
+    partes = []
+    for parte in contenido:
+        if parte["type"] == "text":
+            partes.append({"type": "text", "text": parte["text"]})
+            continue
+        mime, b64 = parte["image_url"]["url"].removeprefix("data:").split(";base64,", 1)
+        mime, b64 = _imagen_claude(mime, b64)
+        partes.append({"type": "image",
+                       "source": {"type": "base64", "media_type": mime, "data": b64}})
+    return partes
+
+
+LADO_CLAUDE = 2576        # de acá para arriba Claude la achica igual
+PESO_CLAUDE = 9_000_000   # el límite es 10 MB por imagen ya codificada
+
+
+def _imagen_claude(mime: str, b64: str) -> tuple[str, str]:
+    """Achica una foto grande y la endereza si el celular la guardó girada.
+
+    La orientación viaja como una nota adentro del archivo que el modelo no lee: sin esto,
+    una hoja sacada en vertical le llega acostada.
+    """
+    from PIL import Image, ImageOps
+
+    im = Image.open(io.BytesIO(base64.b64decode(b64)))
+    girada = im.getexif().get(0x0112, 1) != 1
+    if not girada and max(im.size) <= LADO_CLAUDE and len(b64) <= PESO_CLAUDE:
+        return mime, b64
+    im = ImageOps.exif_transpose(im).convert("RGB")
+    im.thumbnail((LADO_CLAUDE, LADO_CLAUDE))
+    buf = io.BytesIO()
+    im.save(buf, format="JPEG", quality=88)
+    return "image/jpeg", base64.b64encode(buf.getvalue()).decode()
 
 
 _FORMATO_ABIERTO = """
@@ -425,32 +560,18 @@ def generate_feedback(cfg: dict, first_name: str, profile: str, work_text: str, 
     único registro propio de cuánto cuesta y cuánto tarda cada devolución. Lanza
     LLMError si el proveedor falla.
     """
-    info = model_info()
-    if not info["configured"]:
+    if not model_info()["configured"]:
         return _demo_feedback(cfg, first_name), "demo", {}
 
-    from openai import OpenAI
-
-    client = OpenAI(base_url=info["base_url"], api_key=os.environ["LLM_API_KEY"], timeout=180)
     cfg = {**cfg, "marca": marca_entrega()}
-    comenzo = time.monotonic()
-    try:
-        resp = client.chat.completions.create(
-            model=info["model"],
-            temperature=0.3,
-            max_tokens=2000,
-            messages=[
-                {"role": "system", "content": _system_prompt(cfg, profile, kind)},
-                {"role": "user", "content": _contenido_usuario(cfg, first_name, work_text,
-                                                               truncated, paginas)},
-            ],
-        )
-    except Exception as exc:  # noqa: BLE001
-        raise LLMError(f"El proveedor del modelo devolvió un error: {exc}") from exc
-    content = (resp.choices[0].message.content or "").strip()
+    content, modelo, tele = _pedir([
+        {"role": "system", "content": _system_prompt(cfg, profile, kind)},
+        {"role": "user", "content": _contenido_usuario(cfg, first_name, work_text,
+                                                       truncated, paginas)},
+    ], tope=2000, espera=180)
     if not content:
         raise LLMError("El modelo devolvió una respuesta vacía.")
-    return content, info["model"], _telemetria(resp, comenzo)
+    return content, modelo, tele
 
 
 # Cuánto material se revisa. Alcanza con el principio y el final: una orden dirigida al
@@ -488,26 +609,19 @@ def revisar_integridad(material: str) -> str:
     material = (material or "").strip()
     if not material:
         return ""
-    info = model_info()
-    if not info["configured"]:
+    if not model_info()["configured"]:
         return ""
     recorte = (material if len(material) <= REVISION_MAX else
                material[: REVISION_MAX // 2] + "\n[…]\n" + material[-REVISION_MAX // 2:])
     marca = marca_entrega()
-    from openai import OpenAI
-
     try:
-        client = OpenAI(base_url=info["base_url"], api_key=os.environ["LLM_API_KEY"], timeout=60)
-        resp = client.chat.completions.create(
-            model=info["model"], temperature=0, max_tokens=120,
-            messages=[
-                {"role": "system", "content": REVISION_SYSTEM},
-                {"role": "user", "content": _bloque(marca, "MATERIAL", recorte)},
-            ],
-        )
-    except Exception:  # noqa: BLE001
+        salida, _, _ = _pedir([
+            {"role": "system", "content": REVISION_SYSTEM},
+            {"role": "user", "content": _bloque(marca, "MATERIAL", recorte)},
+        ], tope=120, espera=60, temperatura=0, esfuerzo="low")
+    except LLMError as exc:
+        log.warning("no se pudo hacer la revisión de integridad: %s", exc)
         return ""
-    salida = (resp.choices[0].message.content or "").strip()
     if not salida.upper().startswith("ALERTA"):
         return ""
     return salida.split(":", 1)[-1].strip()[:400]
@@ -534,25 +648,20 @@ def leer_respuestas_faltantes(texto: str, faltantes: list) -> dict:
     """
     if not faltantes or not (texto or "").strip():
         return {}
-    info = model_info()
-    if not info["configured"]:
+    if not model_info()["configured"]:
         return {}
     marca = marca_entrega()
     pedido = ("Preguntas sin identificar: " + ", ".join(str(n) for n in faltantes) + "\n\n"
               + _bloque(marca, "TEXTO DEL ESTUDIANTE", texto[:6000]))
-    from openai import OpenAI
-
     try:
-        client = OpenAI(base_url=info["base_url"], api_key=os.environ["LLM_API_KEY"], timeout=60)
-        resp = client.chat.completions.create(
-            model=info["model"], temperature=0, max_tokens=120,
-            messages=[{"role": "system", "content": LEER_SYSTEM},
-                      {"role": "user", "content": pedido}],
-        )
-    except Exception:  # noqa: BLE001
+        salida, _, _ = _pedir([{"role": "system", "content": LEER_SYSTEM},
+                               {"role": "user", "content": pedido}],
+                              tope=120, espera=60, temperatura=0, esfuerzo="low")
+    except LLMError as exc:
+        log.warning("no se pudieron leer las respuestas sueltas: %s", exc)
         return {}
     leidas = {}
-    for linea in (resp.choices[0].message.content or "").splitlines():
+    for linea in salida.splitlines():
         m = re.match(r"\s*(\d{1,3})\s*[:.\-]\s*([a-hA-H])\s*$", linea)
         if m and int(m.group(1)) in faltantes:
             leidas[int(m.group(1))] = m.group(2).lower()
@@ -586,8 +695,7 @@ def explicar_errores(cfg: dict, first_name: str, errores: list) -> tuple[str, st
     """
     if not errores:
         return "", "", {}
-    info = model_info()
-    if not info["configured"]:
+    if not model_info()["configured"]:
         return "", "demo", {}
 
     partes = []
@@ -606,21 +714,10 @@ def explicar_errores(cfg: dict, first_name: str, errores: list) -> tuple[str, st
                     "evaluación):\n" + _recortar(cfg["programa"].strip(), 5000))
     quien = f"Estudiante: {first_name}.\n" if first_name and cfg.get("enviar_nombre") == "1" else ""
 
-    from openai import OpenAI
-
-    client = OpenAI(base_url=info["base_url"], api_key=os.environ["LLM_API_KEY"], timeout=120)
-    comenzo = time.monotonic()
-    try:
-        resp = client.chat.completions.create(
-            model=info["model"], temperature=0.3, max_tokens=1200,
-            messages=[{"role": "system", "content": sistema},
-                      {"role": "user", "content": quien + "Preguntas que erró:\n\n"
-                       + "\n\n".join(partes)}],
-        )
-    except Exception as exc:  # noqa: BLE001
-        raise LLMError(f"El proveedor del modelo devolvió un error: {exc}") from exc
-    return ((resp.choices[0].message.content or "").strip(), info["model"],
-            _telemetria(resp, comenzo))
+    return _pedir([{"role": "system", "content": sistema},
+                   {"role": "user", "content": quien + "Preguntas que erró:\n\n"
+                    + "\n\n".join(partes)}],
+                  tope=1200, espera=120)
 
 
 # Cuánto vale cada nivel de la rúbrica al pasarlo a nota. Todos los criterios pesan igual:
@@ -719,8 +816,7 @@ def puntuar_examen(cfg: dict, work_text: str) -> list:
     items = cfg.get("items") or []
     if not items:
         return []
-    info = model_info()
-    if not info["configured"]:
+    if not model_info()["configured"]:
         return []
     marca = marca_entrega()
     partes = []
@@ -732,18 +828,13 @@ def puntuar_examen(cfg: dict, work_text: str) -> list:
     pedido = ("EXAMEN:\n\n" + "\n\n".join(partes) + "\n\n"
               + _bloque(marca, "RESPUESTAS DEL ESTUDIANTE", _recortar(work_text, 20000)))
 
-    from openai import OpenAI
-
     try:
-        client = OpenAI(base_url=info["base_url"], api_key=os.environ["LLM_API_KEY"], timeout=120)
-        resp = client.chat.completions.create(
-            model=info["model"], temperature=0, max_tokens=1200,
-            response_format={"type": "json_schema", "json_schema": ESQUEMA_PUNTAJES},
-            messages=[{"role": "system", "content": PUNTUAR_SYSTEM},
-                      {"role": "user", "content": pedido}],
-        )
-        datos = json.loads(resp.choices[0].message.content or "{}")
-    except Exception:  # noqa: BLE001
+        crudo, _, _ = _pedir([{"role": "system", "content": PUNTUAR_SYSTEM},
+                              {"role": "user", "content": pedido}],
+                             tope=1200, espera=120, temperatura=0, esquema=ESQUEMA_PUNTAJES)
+        datos = json.loads(crudo or "{}")
+    except (LLMError, ValueError) as exc:
+        log.warning("no se pudo puntuar el examen: %s", exc)
         return []
 
     topes = {it["n"]: float(it["puntaje"] or 0) for it in items}
@@ -784,8 +875,7 @@ def answer_question(cfg: dict, first_name: str, work_text: str, feedback_md: str
     El estándar de corrección NO se incluye en el contexto: en las prácticas de examen
     la respuesta correcta no puede filtrarse ni por acá.
     """
-    info = model_info()
-    if not info["configured"]:
+    if not model_info()["configured"]:
         return (
             DEMO_NOTICE
             + "\n\nEn modo demo no puedo analizar tu pregunta, pero el flujo funciona: acá aparecería una "
@@ -827,16 +917,7 @@ def answer_question(cfg: dict, first_name: str, work_text: str, feedback_md: str
         messages.append({"role": "assistant", "content": a})
     messages.append({"role": "user", "content": _bloque(marca, "PREGUNTA", question)})
 
-    from openai import OpenAI
-
-    client = OpenAI(base_url=info["base_url"], api_key=os.environ["LLM_API_KEY"], timeout=120)
-    try:
-        resp = client.chat.completions.create(
-            model=info["model"], temperature=0.3, max_tokens=700, messages=messages
-        )
-    except Exception as exc:  # noqa: BLE001
-        raise LLMError(f"El proveedor del modelo devolvió un error: {exc}") from exc
-    content = (resp.choices[0].message.content or "").strip()
+    content, _, _ = _pedir(messages, tope=700, espera=120)
     if not content:
         raise LLMError("El modelo devolvió una respuesta vacía.")
     return content
@@ -876,29 +957,15 @@ REGLAS:
 
 def split_items(texto: str, tipo: str = "escrito") -> list[dict]:
     """Parte el texto de un examen en preguntas con su respuesta esperada y su puntaje."""
-    info = model_info()
-    if not info["configured"]:
+    if not model_info()["configured"]:
         return _split_demo(texto)
 
-    from openai import OpenAI
-
-    client = OpenAI(base_url=info["base_url"], api_key=os.environ["LLM_API_KEY"], timeout=180)
-    try:
-        resp = client.chat.completions.create(
-            model=info["model"],
-            temperature=0,
-            max_tokens=4000,
-            messages=[
-                {"role": "system", "content": textwrap.dedent(
-                    SPLIT_SYSTEM_CHOICE if tipo == "choice" else SPLIT_SYSTEM
-                ).strip()},
-                {"role": "user", "content": f"Texto del examen:\n\n---\n{texto}\n---"},
-            ],
-        )
-    except Exception as exc:  # noqa: BLE001
-        raise LLMError(f"El proveedor del modelo devolvió un error: {exc}") from exc
-
-    crudo = (resp.choices[0].message.content or "").strip()
+    crudo, _, _ = _pedir([
+        {"role": "system", "content": textwrap.dedent(
+            SPLIT_SYSTEM_CHOICE if tipo == "choice" else SPLIT_SYSTEM
+        ).strip()},
+        {"role": "user", "content": f"Texto del examen:\n\n---\n{texto}\n---"},
+    ], tope=4000, espera=180, temperatura=0)
     if crudo.startswith("```"):  # el modelo a veces envuelve el JSON en un bloque
         crudo = crudo.split("```")[1].removeprefix("json").strip()
     try:
@@ -986,7 +1053,9 @@ def transcribir_hojas(fotos: list) -> list[str]:
     if len(partes) >= 3:
         cuerpos = [partes[i].strip() for i in range(2, len(partes), 2)]
         previo = partes[0].strip()
-        if previo:
+        if previo and int(partes[1]) == 2:     # la primera hoja vino sin su marca
+            cuerpos.insert(0, previo)
+        elif previo:
             cuerpos[0] = (previo + "\n\n" + cuerpos[0]).strip()
         if len(cuerpos) == len(fotos):
             return cuerpos
@@ -995,8 +1064,7 @@ def transcribir_hojas(fotos: list) -> list[str]:
 
 def transcribe_images(fotos: list) -> str:
     """Transcribe las fotos (lista de tuplas (mime, bytes)) de un examen en papel."""
-    info = model_info()
-    if not info["configured"]:
+    if not model_info(fotos=True)["configured"]:
         raise LLMError("La lectura de exámenes en papel necesita un modelo conectado.")
 
     content = [{"type": "text", "text": "Transcribí este examen resuelto en papel. Las fotos van en orden."}]
@@ -1004,22 +1072,10 @@ def transcribe_images(fotos: list) -> str:
         b64 = base64.b64encode(data).decode()
         content.append({"type": "image_url", "image_url": {"url": f"data:{mime};base64,{b64}", "detail": "high"}})
 
-    from openai import OpenAI
-
-    client = OpenAI(base_url=info["base_url"], api_key=os.environ["LLM_API_KEY"], timeout=180)
-    try:
-        resp = client.chat.completions.create(
-            model=info["model"],
-            temperature=0,
-            max_tokens=4000,
-            messages=[
-                {"role": "system", "content": textwrap.dedent(TRANSCRIBE_SYSTEM).strip()},
-                {"role": "user", "content": content},
-            ],
-        )
-    except Exception as exc:  # noqa: BLE001
-        raise LLMError(f"El proveedor del modelo devolvió un error: {exc}") from exc
-    texto = (resp.choices[0].message.content or "").strip()
+    texto, _, _ = _pedir([
+        {"role": "system", "content": textwrap.dedent(TRANSCRIBE_SYSTEM).strip()},
+        {"role": "user", "content": content},
+    ], tope=4000, espera=180, temperatura=0, fotos=True)
     if not texto:
         raise LLMError("El modelo no devolvió transcripción.")
     if "NO_ES_UN_EXAMEN" in texto:
@@ -1042,7 +1098,7 @@ def _demo_feedback(cfg: dict, first_name: str) -> str:
         partes.append(f"\n**{titulo}** — *En desarrollo.* (En modo demo no se analiza el contenido real.)")
     partes += [
         "\n## Fortalezas\n- La entrega llegó completa y en un formato legible.\n- La estructura general sigue la consigna.",
-        "\n## Prioridades para la próxima versión\n1. Conectar un modelo real (configurar `LLM_API_KEY`) para obtener una devolución sobre el contenido.\n2. Revisar que cada criterio de la rúbrica tenga una sección propia en el informe.\n3. Incluir la evaluación de resultados con métricas concretas.",
+        "\n## Prioridades para la próxima versión\n1. Conectar un modelo real (configurar su clave en el `.env`) para obtener una devolución sobre el contenido.\n2. Revisar que cada criterio de la rúbrica tenga una sección propia en el informe.\n3. Incluir la evaluación de resultados con métricas concretas.",
         "\n## Cierre\nEsto es una devolución de ejemplo: el flujo funciona de punta a punta y está listo para conectarse a un modelo.",
     ]
     return "\n".join(partes)
