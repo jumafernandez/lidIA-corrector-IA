@@ -200,7 +200,7 @@ DEFAULT_CONFIG = {
     # otra dejaría al docente a mitad de camino y pidiéndole igual a la coordinación.
     "docentes_crean_materias": "1",
     "banner_deshabilitado": (
-        "Tu espacio sigue activo y podés consultar tu historial. Para habilitar nuevas devoluciones y la entrega final, "
+        "Tu espacio sigue activo y podés consultar tu historial. Para habilitar nuevas devoluciones y la entrega definitiva, "
         "acercate al staff de tu carrera para regularizar lo administrativo."
     ),
 }
