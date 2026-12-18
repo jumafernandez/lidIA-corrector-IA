@@ -142,7 +142,7 @@ Se instala con `systemctl enable --now lidia-avisos.timer`. `Persistent=true` re
 * **Docentes** — ABM de la coordinación: usuario, contraseña generada, cursos a cargo.
 * **Estudiantes** — alta individual, CSV o pegado masivo; ficha con correo, inscripciones y el **perfil de corrección**: orientación de la devolución para esa persona (más técnica, más pedagógica…). Ajusta tono y foco; el estándar de exigencia es el mismo para todo el grupo.
 * **Configuración** — lo global: aviso para deshabilitados y si se envía el nombre de pila al modelo.
-* **El inicio** — no es un listado más: muestra la cola de devoluciones que esperan firma, los plazos próximos y solo las cursadas que piden algo (tienen trabajo sin firmar, un plazo abierto que no venció, o están transcurriendo). Las demás se cuentan en una línea y se ven en Cursos, que tiene filtro por año. Con los años las cursadas se acumulan, y una pantalla que las liste todas deja de responder la única pregunta que vino a responder.
+* **El inicio** — no es un listado más: muestra la cola de devoluciones que esperan firma, los plazos próximos (cuántos entregaron, cuántos están en curso y cuántos no empezaron) y solo las cursadas que piden algo (tienen trabajo sin firmar, un plazo abierto que no venció, o están transcurriendo). Las demás se cuentan en una línea y se ven en Cursos, que tiene filtro por año. Con los años las cursadas se acumulan, y una pantalla que las liste todas deja de responder la única pregunta que vino a responder.
 * **Cierre automático de cursadas** — una cursada se cierra sola cuando venció lo último que tenía fecha (el plazo más tardío de sus instancias o el fin de la cursada), pasaron **7 días** de eso, y no quedó ninguna devolución sin firmar. Sin ninguna de esas dos fechas no se cierra nunca: el sistema no tiene con qué decidir. El margen existe porque las entregas tardías acordadas por fuera llegan justo en esa ventana. Cerrada, la cursada pasa a solo lectura: el estudiantado sigue viendo sus entregas y devoluciones pero no presenta nada nuevo. El cierre actúa **una sola vez por cursada**: si se reabre desde su ficha, no se vuelve a cerrar sola.
 
 ## Correo
@@ -160,7 +160,7 @@ LidIA manda tres cosas distintas, y las tres dependen de que haya SMTP configura
 | Un resumen por día | Al cierre del día, a partir de las 20. |
 | Un resumen por semana | Al cierre del día, una vez por semana. |
 
-Las tres que escriben **se callan cuando no hay nada que contar**: son topes, no citas. El correo es un tablero —cuántas devoluciones esperan firma, cuántas instancias siguen recibiendo entregas, y qué apremia—, no la lista de entregas: el detalle está en la aplicación, que es donde además se puede hacer algo con él. Las cursadas que se cerraron solas desde el último aviso se cuentan ahí mismo; si es lo único que pasó, el correo sale igual.
+Las tres que escriben **se callan cuando no hay nada que contar**: son topes, no citas. El correo es un tablero —cuántas devoluciones esperan firma, cuántas instancias siguen recibiendo entregas, y qué apremia, con los mismos tres números del inicio—, no la lista de entregas: el detalle está en la aplicación, que es donde además se puede hacer algo con él. Las cursadas que se cerraron solas desde el último aviso se cuentan ahí mismo; si es lo único que pasó, el correo sale igual.
 
 Cada docente ve únicamente sus cursadas; la coordinación, todas. La opción arranca en «No me escribas» a propósito: un sistema que empieza a mandar correo el día que se actualiza no es una mejora, es una sorpresa.
 

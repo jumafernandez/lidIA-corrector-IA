@@ -59,14 +59,14 @@
 <section class="card">
   <h2>Plazos próximos</h2>
   <table>
-    <thead><tr><th>Instancia</th><th>Cursada</th><th>Cierra</th><th>Entregaron</th><th></th></tr></thead>
+    <thead><tr><th>Instancia</th><th>Cursada</th><th>Cierra</th><th>Estudiantes</th><th></th></tr></thead>
     <tbody>
     {% for a in porvencer %}
       <tr>
         <td>{{ a.name }}</td>
         <td class="muted small">{{ a.materia }} {{ a.periodo }}</td>
         <td>{{ a.fecha_cierre|fecha_corta }}</td>
-        <td>{{ a.entregaron }} de {{ a.inscriptos }}</td>
+        <td>{{ a.avance }}</td>
         <td><a class="btn small primary" href="{{ base }}/admin/entregas?instancia={{ a.id }}">Entregas</a></td>
       </tr>
     {% endfor %}

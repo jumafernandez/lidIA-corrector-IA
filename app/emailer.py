@@ -345,6 +345,8 @@ def aviso_estado(nombre: str, r: dict, enlace: str) -> tuple:
               if r["espera_max"] else "todas de hoy")
     faltan = (f"falta{'n' if r['faltan'] != 1 else ''} {r['faltan']} entrega"
               f"{'s' if r['faltan'] != 1 else ''}" if r["faltan"] else "")
+    if faltan and r.get("en_curso"):
+        faltan += f", {r['en_curso']} en curso"
     cajas = []
     if n_f:
         cajas.append((_tarjeta(n_f, "esperan tu firma", espera),

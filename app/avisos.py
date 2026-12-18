@@ -28,7 +28,8 @@ import sys
 from datetime import datetime, timedelta, timezone
 
 from . import cierre, emailer, recordatorios
-from .db import AR_TZ, fecha_corta, get_db, init_db, periodo_sql
+from .db import (AR_TZ, fecha_corta, final_activa, get_db, grupo_de, init_db, miembros_de,
+                 periodo_sql)
 
 log = logging.getLogger("lidia.avisos")
 
@@ -113,12 +114,8 @@ def abiertas_de(db, ids, hoy: str):
     """
     filtro, args = _cond("a.edition_id", ids)
     filas = db.execute(
-        f"""SELECT a.id, a.name, a.fecha_cierre, ed.fecha_fin,
-                   c.name AS materia, {periodo_sql('ed')} AS periodo,
-                   (SELECT COUNT(*) FROM enrollments e
-                     WHERE e.edition_id = ed.id AND e.active = 1) AS inscriptos,
-                   (SELECT COUNT(DISTINCT s.user_id) FROM submissions s
-                     WHERE s.assignment_id = a.id AND s.kind = 'final') AS entregaron
+        f"""SELECT a.id, a.name, a.fecha_cierre, a.edition_id, ed.fecha_fin,
+                   c.name AS materia, {periodo_sql('ed')} AS periodo
               FROM assignments a
               JOIN course_editions ed ON ed.id = a.edition_id
               JOIN courses c ON c.id = ed.course_id
@@ -126,7 +123,39 @@ def abiertas_de(db, ids, hoy: str):
                    AND (COALESCE(a.fecha_cierre, '') = '' OR a.fecha_cierre >= ?)
              ORDER BY COALESCE(NULLIF(a.fecha_cierre, ''), '9999'), a.id""",
         (*args, hoy)).fetchall()
+    filas = [{**dict(f), **avance(db, f["id"], f["edition_id"])} for f in filas]
     return [f for f in filas if f["entregaron"] < f["inscriptos"]]
+
+
+def avance(db, assignment_id: int, edition_id: int) -> dict:
+    """Cómo viene una entrega, contada por persona: quién presentó la definitiva, quién está
+    en camino y quién todavía no empezó. Los tres suman el estudiantado al que le corre el
+    plazo.
+
+    Las reglas son las de los recordatorios, para que el inicio, este correo y el que recibe
+    el estudiantado no se contradigan: en un trabajo grupal lo que entrega uno vale para todo
+    el grupo, y una definitiva reabierta vuelve a estar en camino.
+    """
+    personas = recordatorios.cursantes(db, edition_id)
+    cuenta = {"inscriptos": len(personas), "entregaron": 0, "en_curso": 0, "sin_empezar": 0}
+    for u in personas:
+        if final_activa(db, u["id"], assignment_id):
+            cuenta["entregaron"] += 1
+            continue
+        grupo = grupo_de(db, u["id"], assignment_id)
+        ids = [m["id"] for m in miembros_de(db, grupo["id"])] if grupo else [u["id"]]
+        empezo = db.execute(
+            f"SELECT 1 FROM submissions WHERE user_id IN ({','.join('?' * len(ids))})"
+            " AND assignment_id = ? LIMIT 1", (*ids, assignment_id)).fetchone()
+        cuenta["en_curso" if empezo else "sin_empezar"] += 1
+    return cuenta
+
+
+def en_numeros(a: dict) -> list[str]:
+    """«2 entregaron», «6 en curso», «21 sin empezar»: lo mismo en el inicio y en el correo."""
+    n = a["entregaron"]
+    return [f"{n} entregó" if n == 1 else f"{n} entregaron",
+            f"{a['en_curso']} en curso", f"{a['sin_empezar']} sin empezar"]
 
 
 def panorama(db, user, ahora: datetime | None = None) -> dict:
@@ -241,6 +270,7 @@ def resumen(p: dict, ahora: datetime) -> dict:
             "termino": bool(fin and fin[:10] < hoy.isoformat()), "fin": fecha_corta(fin),
             "faltan": r["inscriptos"] - r["entregaron"],
             "entregaron": r["entregaron"], "inscriptos": r["inscriptos"],
+            "en_curso": r["en_curso"], "sin_empezar": r["sin_empezar"],
         })
 
     cerradas = [{"cursada": f"{r['materia']} {r['periodo']}",
@@ -253,6 +283,7 @@ def resumen(p: dict, ahora: datetime) -> dict:
         "abiertas": len(abiertas),
         "cierra_en": min(plazos) if plazos else None,
         "faltan": sum(a["faltan"] for a in abiertas),
+        "en_curso": sum(a["en_curso"] for a in abiertas),
         "cerradas": len(cerradas),
         "alertas": _alertas(abiertas, esperas, cerradas),
     }
@@ -285,23 +316,22 @@ def _alertas(abiertas: list, esperas: list, cerradas: list) -> list[dict]:
         })
 
     for a in abiertas:
-        d, faltan = a["dias"], a["faltan"]
-        cuenta = f"falta{'n' if faltan != 1 else ''} {faltan} de {a['inscriptos']}"
+        d, cuenta = a["dias"], en_numeros(a)
         if d is not None and d <= INMINENTE:
             urgentes.append({
                 "nivel": "urgente", "titulo": a["instancia"], "cursada": a["cursada"],
                 "datos": ["cierra hoy" if d == 0
-                          else f"cierra en {d} día{'s' if d != 1 else ''}", cuenta],
+                          else f"cierra en {d} día{'s' if d != 1 else ''}", *cuenta],
             })
         elif a["termino"]:
             avisos.append({
                 "nivel": "aviso", "titulo": a["instancia"], "cursada": a["cursada"],
-                "datos": [f"cursada terminada el {a['fin']}", cuenta],
+                "datos": [f"cursada terminada el {a['fin']}", *cuenta],
             })
         elif d is None:
             avisos.append({
                 "nivel": "aviso", "titulo": a["instancia"], "cursada": a["cursada"],
-                "datos": ["sin fecha de cierre", cuenta],
+                "datos": ["sin fecha de cierre", *cuenta],
             })
     for c in cerradas:
         avisos.append({

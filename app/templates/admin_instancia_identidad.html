@@ -158,7 +158,7 @@
         La hora es opcional: si la dejás en 00:00 se comporta como el día entero, que es lo que
         corresponde a una entrega domiciliaria. Para un parcial presencial de dos horas, poné la hora
         exacta de comienzo.") }}
-        <input type="datetime-local" name="fecha_apertura" value="{{ assignment.fecha_apertura if editando else '' }}">
+        <input type="datetime-local" name="fecha_apertura" value="{{ momento_apertura(assignment) if editando else '' }}">
       </label>
       <label>Cierra
         {{ info("Momento límite para entregar. Pasado eso no se admiten entregas nuevas —ni preliminares ni
@@ -167,7 +167,7 @@
         Sin hora se toma el final del día, así que una fecha suelta cierra a las 23:59 de ese día,
         inclusive. Con hora, cierra exactamente ahí: es lo que hace falta para un parcial que dura dos
         horas.") }}
-        <input type="datetime-local" name="fecha_cierre" value="{{ assignment.fecha_cierre if editando else '' }}">
+        <input type="datetime-local" name="fecha_cierre" value="{{ momento_cierre(assignment) if editando else '' }}">
       </label>
       <div class="avisos" role="group" aria-labelledby="avisos-titulo">
         <span id="avisos-titulo">Recordatorios por correo</span>

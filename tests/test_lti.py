@@ -174,6 +174,28 @@ def test_identidad_manda_sobre_el_dni(entorno):
     assert fila is not None and fila["id"] == uid, motivo
 
 
+def test_entrar_desde_el_campus_cuenta_como_ingreso(entorno, monkeypatch):
+    """La columna Acceso de Estudiantes también registra a quien llega desde el campus."""
+    from fastapi.testclient import TestClient
+    from app.db import get_db, utcnow
+    from app.main import app
+    with get_db() as db:
+        uid = db.execute(
+            "INSERT INTO users (login, password_hash, full_name, role, active, created_at)"
+            " VALUES ('11222333', 'x', 'Prueba', 'student', 1, ?)", (utcnow(),)).lastrowid
+    C = "https://purl.imsglobal.org/spec/lti/claim"
+    datos = {"iss": "https://campus.ejemplo", "aud": "CLIENTE-1", "sub": "usuario-7",
+             f"{C}/deployment_id": "1", f"{C}/custom": {"lidia_dni": "11222333"}}
+
+    async def validar(request):         # el token ya validado, como lo deja la librería
+        return object(), datos
+    monkeypatch.setattr(entorno["lti"], "_validar", validar)
+    r = TestClient(app).post("/lti/launch", follow_redirects=False)
+    assert r.status_code == 303 and r.headers["location"].endswith("/panel")
+    with get_db() as db:
+        assert db.execute("SELECT ultimo_ingreso FROM users WHERE id = ?", (uid,)).fetchone()[0]
+
+
 def test_dni_desconocido_no_crea_usuario(entorno):
     """Sin alta automática: un DNI que no está en LidIA no entra."""
     from app.db import get_db

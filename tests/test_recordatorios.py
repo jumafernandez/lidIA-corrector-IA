@@ -170,6 +170,15 @@ def test_si_se_corre_la_fecha_se_avisa_la_nueva(lidia):
     assert lidia.correr("2027-01-07T07:00") == ["ana"]
 
 
+def test_ponerle_hora_a_un_cierre_que_no_la_tenia_no_repite(lidia):
+    """Guardar el formulario le pone 23:59 a un cierre guardado sin hora: es el mismo plazo."""
+    lidia.sql("UPDATE assignments SET fecha_cierre = '2026-12-28'")
+    lidia.persona("ana")
+    assert lidia.correr() == ["ana"]
+    lidia.sql("UPDATE assignments SET fecha_cierre = '2026-12-28T23:59'")
+    assert lidia.correr("2026-12-25T08:03") == []
+
+
 @pytest.mark.parametrize("cambio", [
     "UPDATE assignments SET recordar_dias = ''",                    # el equipo docente no lo manda
     "UPDATE users SET quiere_recordatorios = 0",                    # la persona los apagó

@@ -58,6 +58,11 @@ templates.env.globals["desvio_correo"] = desvio
 templates.env.globals["recordar_defecto"] = recordatorios.POR_DEFECTO
 templates.env.filters["recordatorios"] = recordatorios.leer
 templates.env.filters["recordatorios_en_palabras"] = recordatorios.en_palabras
+# El formulario muestra las fechas como se cumplen. Las que se guardaron sin hora, de antes
+# de que existiera, no entran en un campo de fecha y hora: el navegador lo dejaba vacío y
+# al guardar la fecha se borraba.
+templates.env.globals["momento_apertura"] = momento_apertura
+templates.env.globals["momento_cierre"] = momento_cierre
 
 AR_TZ = ZoneInfo("America/Argentina/Buenos_Aires")
 STAFF = ("admin", "docente")
@@ -534,10 +539,8 @@ def home(request: Request):
         pendientes = avisos_mod.pendientes_de(db, ids)
 
         porvencer = db.execute(
-            f"""SELECT a.id, a.name, a.fecha_cierre, c.name AS materia, {periodo_sql('ed')} AS periodo,
-                       (SELECT COUNT(*) FROM enrollments e WHERE e.edition_id = ed.id) AS inscriptos,
-                       (SELECT COUNT(DISTINCT s.user_id) FROM submissions s
-                         WHERE s.assignment_id = a.id AND s.kind = 'final') AS entregaron
+            f"""SELECT a.id, a.name, a.fecha_cierre, a.edition_id, c.name AS materia,
+                       {periodo_sql('ed')} AS periodo
                   FROM assignments a
                   JOIN course_editions ed ON ed.id = a.edition_id
                   JOIN courses c ON c.id = ed.course_id
@@ -545,6 +548,9 @@ def home(request: Request):
                        AND ed.active = 1 AND COALESCE(ed.fecha_inicio, '') <= ?
                        AND COALESCE(a.fecha_cierre, '') != '' AND a.fecha_cierre >= ?
                  ORDER BY a.fecha_cierre LIMIT 5""", (*args, hoy, hoy)).fetchall()
+        # Cómo viene cada una, con las mismas cuentas que el aviso por correo.
+        porvencer = [{**dict(a), "avance": " - ".join(avisos_mod.en_numeros(
+            avisos_mod.avance(db, a["id"], a["edition_id"])))} for a in porvencer]
 
         # Qué cursadas pide algo. Esta lista crece sin techo: en unos años van a ser cien,
         # y una pantalla de inicio que las liste todas deja de responder lo único que vino
@@ -947,6 +953,38 @@ def _en_plataforma(tipo: str, marcado: str, fecha_cierre: str) -> tuple[int, str
         return 0, (" No quedó marcado que se rinda en la plataforma: para eso hace falta "
                    "la fecha y hora de cierre, que es de donde sale el reloj del examen.")
     return 1, ""
+
+
+def _falta_para_activar(tipo: str, consigna: str, rubrica: str, items, en_plataforma,
+                        fecha_cierre: str) -> str:
+    """Por qué una instancia todavía no puede estar activa, o "" si ya puede.
+
+    Es la regla de la ficha, y la usa también la copia de una cursada: copiar «activas»
+    activa solo las que se podrían activar desde su ficha.
+    """
+    if tipo == "escrito":
+        if not items:
+            return "hace falta al menos una pregunta"
+        if any(not i["respuesta"] for i in items):
+            return "hay preguntas sin respuesta esperada"
+    elif tipo == "choice":
+        letras = "abcdefghij"
+        if not items:
+            return "hace falta al menos una pregunta"
+        if any(len(i["opciones"].splitlines()) < 2 for i in items):
+            return "hay preguntas con menos de dos opciones"
+        if any(i["respuesta"].lower() not in letras[:len(i["opciones"].splitlines())] for i in items):
+            return "hay preguntas sin una opción correcta válida"
+    elif not consigna:
+        return "la consigna está vacía"
+    elif tipo == "abierto" and not rubrica:
+        return "falta la rúbrica"
+    # Sin hora de cierre, un examen que se rinde en la plataforma no tendría reloj ni entrega
+    # automática. Le pasa a la copia de una cursada, que trae la casilla pero no las fechas.
+    if en_plataforma and tipo in ("escrito", "choice") and not (fecha_cierre or "").strip():
+        return ("se rinde en la plataforma y le falta la hora de cierre, que se carga en"
+                " «Editar nombre, tipo y fechas»")
+    return ""
 
 
 def _leer_fechas(form):
@@ -2953,10 +2991,27 @@ def admin_edicion_duplicar(request: Request, cid: int):
     )
 
 
+# Lo que define una instancia y viaja con ella a la cursada nueva. Las fechas no viajan:
+# son de cada cursada. Toda columna de `assignments` tiene que estar en una de las dos
+# listas, y la prueba de duplicar falla si aparece una que no está en ninguna. Copiando
+# columna por columna a mano se perdían ocho ajustes que se fueron agregando después.
+DUPLICAR_COPIA = ("name", "tipo", "consigna", "rubrica", "respuestas", "prompt_extra",
+                  "max_practicas", "max_preguntas", "max_integrantes", "requiere_revision",
+                  "pide_propuesta", "pide_repo", "usa_vision", "en_plataforma", "modalidad",
+                  "nota_aprobacion", "recordar_dias")
+DUPLICAR_NO_COPIA = ("id", "edition_id", "active", "created_at", "fecha_apertura", "fecha_cierre")
+# Lo mismo para la cursada: viaja el programa, que suele valer varios años y se puede
+# reemplazar en la nueva. El año, la etiqueta, las fechas y el cierre son de la nueva.
+DUPLICAR_CURSADA_COPIA = ("course_id", "programa", "programa_archivo")
+DUPLICAR_CURSADA_NO_COPIA = ("id", "anio", "etiqueta", "active", "created_at", "fecha_inicio",
+                             "fecha_fin", "cerrada_at")
+
+
 @app.post("/admin/cursos/{cid}/duplicar")
 async def admin_edicion_duplicar_post(request: Request, cid: int):
     """Copia el armado de una cursada a una cursada nueva: instancias con su material,
-    sus preguntas y sus cupos, más el equipo docente. Nunca estudiantes ni entregas."""
+    sus preguntas y todos sus ajustes, más el equipo docente. Nunca estudiantes, entregas
+    ni fechas."""
     user, resp = _require(request, *STAFF)
     if resp:
         return resp
@@ -2981,27 +3036,34 @@ async def admin_edicion_duplicar_post(request: Request, cid: int):
                 err=f"«{origen['materia']}» ya tiene una cursada «{etiqueta}» en {anio}.",
             )
 
+        de_cursada = ("anio", "etiqueta", "active", "created_at") + DUPLICAR_CURSADA_COPIA
         nueva = db.execute(
-            "INSERT INTO course_editions (course_id, anio, etiqueta, active, created_at)"
-            " VALUES (?, ?, ?, 1, ?)",
-            (origen["course_id"], anio, etiqueta, utcnow()),
+            f"INSERT INTO course_editions ({', '.join(de_cursada)})"
+            f" VALUES ({', '.join('?' * len(de_cursada))})",
+            (anio, etiqueta, 1, utcnow(), *(origen[c] for c in DUPLICAR_CURSADA_COPIA)),
         ).lastrowid
 
         activar = 1 if form.get("activar") == "1" else 0
         elegidas = {int(x) for x in form.getlist("instancias")}
-        copiadas = 0
+        copiadas = activadas = 0
+        columnas = ("edition_id", "active", "created_at") + DUPLICAR_COPIA
+        insertar = (f"INSERT INTO assignments ({', '.join(columnas)})"
+                    f" VALUES ({', '.join('?' * len(columnas))})")
         for a in db.execute("SELECT * FROM assignments WHERE edition_id = ? ORDER BY id", (cid,)):
             if a["id"] not in elegidas:
                 continue
+            items = assignment_items(db, a["id"])
+            # «Copiarlas ya activas» activa solo las que se podrían activar desde su ficha. Las
+            # demás llegan en borrador: las que no tienen el material completo, y los exámenes
+            # que se rinden en la plataforma, que necesitan una hora de cierre que la copia no
+            # trae porque las fechas no se copian.
+            activa = 1 if activar and not _falta_para_activar(
+                a["tipo"], a["consigna"], a["rubrica"], items, a["en_plataforma"], "") else 0
+            activadas += activa
             nuevo_aid = db.execute(
-                "INSERT INTO assignments (edition_id, name, active, tipo, consigna, rubrica, respuestas,"
-                " prompt_extra, max_practicas, max_preguntas, recordar_dias, created_at)"
-                " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                (nueva, a["name"], activar, a["tipo"], a["consigna"], a["rubrica"], a["respuestas"],
-                 a["prompt_extra"], a["max_practicas"], a["max_preguntas"], a["recordar_dias"],
-                 utcnow()),
+                insertar, (nueva, activa, utcnow(), *(a[c] for c in DUPLICAR_COPIA))
             ).lastrowid
-            for i in assignment_items(db, a["id"]):
+            for i in items:
                 db.execute(
                     "INSERT INTO assignment_items (assignment_id, orden, enunciado, respuesta, opciones, puntaje)"
                     " VALUES (?, ?, ?, ?, ?, ?)",
@@ -3019,12 +3081,28 @@ async def admin_edicion_duplicar_post(request: Request, cid: int):
                 db.execute("INSERT OR IGNORE INTO course_teachers (edition_id, user_id) VALUES (?, ?)",
                            (nueva, int(uid)))
 
-    estado = "activas" if activar else "en borrador"
+    def cuantas(n: int, adjetivo: str = "") -> str:
+        plural = "s" if n != 1 else ""
+        return f"{n} instancia{plural}" + (f" {adjetivo}{plural}" if adjetivo else "")
+
+    if not copiadas:
+        instancias = ""
+    elif not activar:
+        instancias = f"{cuantas(copiadas)} en borrador"
+    elif activadas == copiadas:
+        instancias = cuantas(copiadas, "activa")
+    else:
+        quedan = copiadas - activadas
+        instancias = (f"{cuantas(copiadas)}: {activadas} activa{'s' if activadas != 1 else ''} y"
+                      f" {quedan} en borrador, porque {'le' if quedan == 1 else 'les'} falta material o,"
+                      f" si se rinde{'n' if quedan != 1 else ''} en la plataforma, la hora de cierre")
+    lleva = [x for x in ("el mismo programa" if (origen["programa"] or "").strip() else "", instancias) if x]
     return redirect(
         f"/admin/cursos/{nueva}",
-        msg=f"Cursada «{origen['materia']} {etiqueta}» creada a partir de {origen['nombre']}: "
-            f"{copiadas} instancia{'s' if copiadas != 1 else ''} copiada{'s' if copiadas != 1 else ''} {estado}. "
-            "Falta cargar el listado de estudiantes.",
+        msg=f"Cursada «{origen['materia']} {etiqueta}» creada a partir de {origen['nombre']}, "
+            f"{'con ' + ' y '.join(lleva) if lleva else 'sin programa ni instancias'}. Las fechas no"
+            " se copian, así que falta cargarlas en la cursada y en cada instancia, igual que el"
+            " listado de estudiantes.",
     )
 
 
@@ -3303,26 +3381,8 @@ async def admin_instancia_post(request: Request, aid: int):
         active = 1 if form.get("active") == "1" else 0
         motivo = ""
         if active:
-            if tipo == "escrito":
-                if not nuevos:
-                    motivo = "hace falta al menos una pregunta"
-                elif any(not i["respuesta"] for i in nuevos):
-                    motivo = "hay preguntas sin respuesta esperada"
-            elif tipo == "choice":
-                letras = "abcdefghij"
-                if not nuevos:
-                    motivo = "hace falta al menos una pregunta"
-                elif any(len(i["opciones"].splitlines()) < 2 for i in nuevos):
-                    motivo = "hay preguntas con menos de dos opciones"
-                elif any(
-                    i["respuesta"].lower() not in letras[:len(i["opciones"].splitlines())]
-                    for i in nuevos
-                ):
-                    motivo = "hay preguntas sin una opción correcta válida"
-            elif not consigna:
-                motivo = "la consigna está vacía"
-            elif tipo == "abierto" and not rubrica:
-                motivo = "falta la rúbrica"
+            motivo = _falta_para_activar(tipo, consigna, rubrica, nuevos,
+                                         assignment["en_plataforma"], assignment["fecha_cierre"])
             if motivo:
                 active = 0
 

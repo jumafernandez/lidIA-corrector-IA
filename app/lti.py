@@ -302,6 +302,10 @@ async def launch(request: Request):
         return destino
 
     from .main import BASE_PATH
+    # Entrar desde el campus también es entrar. Es la fecha que mira el equipo docente para
+    # saber a quién le falta asomarse, y quien cursa por el campus llega siempre por acá.
+    with get_db() as db:
+        db.execute("UPDATE users SET ultimo_ingreso = ? WHERE id = ?", (utcnow(), usuario["id"]))
     token = auth.create_session(usuario["id"])
     resp = RedirectResponse(destino, status_code=303)
     resp.set_cookie(auth.LTI_COOKIE_NAME, token, path=BASE_PATH or "/", **auth.cookie_lti())

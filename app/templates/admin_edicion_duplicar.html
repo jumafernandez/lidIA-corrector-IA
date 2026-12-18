@@ -5,7 +5,8 @@
 <p class="crumbs"><a href="{{ base }}/admin/cursos/{{ origen.id }}">← {{ origen.nombre }}</a></p>
 <h1>Duplicar cursada</h1>
 <p class="muted small guia">Se copia el armado de la cursada, no la gente. Partís de
-<strong>{{ origen.nombre }}</strong> y creás otra cursada de {{ origen.materia }}.</p>
+<strong>{{ origen.nombre }}</strong> y creás otra cursada de {{ origen.materia }}.
+{% if origen.programa %}Lleva el mismo programa: si cambió, lo reemplazás en la cursada nueva.{% endif %}</p>
 
 <form method="post" action="{{ base }}/admin/cursos/{{ origen.id }}/duplicar">
 <section class="card">
@@ -47,7 +48,7 @@
   <label style="font-weight: 400; margin-top: 14px">
     <input type="checkbox" name="activar" value="1" style="width: auto; margin-right: 8px">
     Copiarlas ya activas (visibles para el estudiantado)
-    {{ info("Si no la tildás llegan como borrador, que es lo recomendado: casi siempre hay algo que retocar de un año al otro.") }}
+    {{ info("Si no la tildás llegan como borrador, que es lo recomendado: casi siempre hay algo que retocar de un año al otro. Tildada, se activan solo las que tienen el material completo, como pide la ficha. Un examen que se rinde en la plataforma llega en borrador igual, porque necesita la hora de cierre y las fechas no se copian.") }}
   </label>
 
 </section>
@@ -65,7 +66,9 @@
 
 <section class="card">
   <h2>Qué no se copia</h2>
-  <p class="muted small">Los estudiantes inscriptos, las entregas, las devoluciones y las preguntas.
+  <p class="muted small">Los estudiantes inscriptos, las entregas, las devoluciones y las preguntas sobre ellas.
+  Tampoco las fechas, ni las de la cursada ni las de cada instancia: se cargan en la cursada
+  nueva.
   {{ origen.nombre }} no se modifica ni se mueve: sigue tal cual.</p>
 </section>
 
