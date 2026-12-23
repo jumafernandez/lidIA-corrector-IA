@@ -1158,12 +1158,96 @@ def panel_instancia(request: Request, aid: int):
 
 # ---------------------------------------------------------------- grupos de TP
 
+def _buscar_estudiante(db, escrito: str):
+    """El estudiante con ese documento.
+
+    Primero tal cual se escribió y después sin puntos ni espacios: «30.123.456» es el DNI
+    30123456, pero un usuario cuyo nombre lleva un punto también existe, y limpiarlo antes
+    de buscar lo dejaba sin encontrar.
+    """
+    for candidato in dict.fromkeys((escrito, re.sub(r"[.\s]", "", escrito))):
+        fila = db.execute(
+            "SELECT * FROM users WHERE login = ? AND role = 'student'", (candidato,)
+        ).fetchone()
+        if fila:
+            return fila
+    return None
+
+
+def _companero(db, user, aid: int, edition_id: int, escrito: str, grupo=None):
+    """Qué pasa con un documento que alguien cargó para su grupo: (estado, fila).
+
+    El estado es «ok» si esa persona puede sumarse, y si no «vos», «ajeno», «en_tu_grupo» o
+    «en_otro_grupo». «ajeno» junta a propósito el documento que no existe con el de alguien
+    de otra cursada: con el DNI de cualquiera, la pantalla no tiene que contar si esa
+    persona usa LidIA ni cómo se llama. De la gente de la misma cursada el nombre sí se
+    dice, porque es lo que confirma que se cargó a quien se quería.
+    """
+    fila = _buscar_estudiante(db, escrito)
+    if fila and fila["id"] == user["id"]:
+        return "vos", fila
+    if not fila or not is_enrolled(db, fila["id"], edition_id):
+        return "ajeno", None
+    suyo = grupo_de(db, fila["id"], aid)
+    if suyo and grupo and suyo["id"] == grupo["id"]:
+        return "en_tu_grupo", fila
+    if suyo:
+        return "en_otro_grupo", fila
+    return "ok", fila
+
+
+def _motivo_companero(estado: str, fila, escrito: str) -> str:
+    if estado == "vos":
+        return "Ese es tu propio documento."
+    if estado == "en_tu_grupo":
+        return f"{fila['full_name']} ya está en tu grupo."
+    if estado == "en_otro_grupo":
+        return f"{fila['full_name']} ya está en otro grupo."
+    return f"No hay nadie con el DNI {escrito} en esta cursada."
+
+
+def _enumerar(nombres: list) -> str:
+    """«Ana», «Ana y Beto», «Ana, Beto y Carla»."""
+    if len(nombres) < 2:
+        return "".join(nombres)
+    return ", ".join(nombres[:-1]) + " y " + nombres[-1]
+
+
+@app.get("/panel/instancia/{aid}/grupo/dni")
+def panel_grupo_dni(request: Request, aid: int, dni: str = ""):
+    """De quién es un documento, mientras se lo escribe en el formulario del grupo.
+
+    Contesta lo mismo que diría el formulario al enviarse, y nada más: el nombre, solo de
+    gente de la misma cursada.
+    """
+    user, resp = _require(request, "student")
+    if resp:
+        return JSONResponse({"ok": False}, status_code=401)
+    escrito = dni.strip()[:40]
+    with get_db() as db:
+        assignment = get_assignment(db, aid)
+        if not assignment or not assignment["active"] or assignment["max_integrantes"] < 2:
+            return JSONResponse({"ok": False}, status_code=404)
+        ed = get_edition(db, assignment["edition_id"])
+        if not ed["active"] or not is_enrolled(db, user["id"], ed["id"]):
+            return JSONResponse({"ok": False}, status_code=404)
+        if not escrito:
+            return JSONResponse({"ok": False, "motivo": ""})
+        estado, fila = _companero(db, user, aid, ed["id"], escrito, grupo_de(db, user["id"], aid))
+    if estado != "ok":
+        return JSONResponse({"ok": False, "motivo": _motivo_companero(estado, fila, escrito)})
+    return JSONResponse({"ok": True, "id": fila["id"], "nombre": fila["full_name"],
+                         "inicial": first_name(fila["full_name"])[:1].upper(),
+                         "foto": bool(fila["avatar"])})
+
+
 @app.post("/panel/instancia/{aid}/grupo")
 async def panel_grupo(request: Request, aid: int):
-    """El estudiante arma su grupo cargando los DNI de sus compañeros, o se va del grupo.
+    """El estudiante arma su grupo, suma a alguien más o se va del grupo.
 
-    Un grupo no se puede tocar una vez que tiene entregas: el cupo y la devolución
-    ya son del conjunto, y cambiar quién lo integra reescribiría a quién le contaron.
+    El grupo se arma con el DNI de cada integrante. No se puede tocar una vez que tiene
+    entregas: el cupo y la devolución ya son del conjunto, y cambiar quién lo integra
+    reescribiría a quién le contaron.
     """
     user, resp = _require(request, "student")
     if resp:
@@ -1197,62 +1281,56 @@ async def panel_grupo(request: Request, aid: int):
                 db.execute("DELETE FROM grupos WHERE id = ?", (actual["id"],))
             return redirect(volver, msg="Saliste del grupo: volvés a entregar por tu cuenta.")
 
-        # armar o rehacer el grupo con los DNI que cargó
-        escritos = [d.strip() for d in (form.get("companeros") or "").replace(";", ",").replace("\n", ",").split(",")
-                    if d.strip()]
+        # Un campo por integrante. Dentro de cada uno se aceptan también varios documentos
+        # separados por coma, que era como se cargaban antes y como los pega quien tiene
+        # la lista a mano.
+        escritos = [d.strip()
+                    for valor in [*form.getlist("companero"), form.get("companeros") or ""]
+                    for d in valor.replace(";", ",").replace("\n", ",").split(",") if d.strip()]
         if not escritos:
             return redirect(volver, err="Cargá el DNI de al menos un compañero o compañera.")
 
         companeros, errores, vistos = [], [], set()
         for escrito in escritos:
-            # Primero tal cual se escribió y después sin puntos ni espacios: «30.123.456» es
-            # el DNI 30123456, pero un usuario cuyo nombre lleva un punto también existe, y
-            # limpiarlo antes de buscar lo dejaba sin encontrar.
-            fila = None
-            for candidato in dict.fromkeys((escrito, re.sub(r"[.\s]", "", escrito))):
-                fila = db.execute("SELECT * FROM users WHERE login = ? AND role = 'student'", (candidato,)).fetchone()
-                if fila:
-                    break
-            if not fila:
-                errores.append(f"{escrito} no figura como estudiante")
-            elif fila["id"] == user["id"]:
+            estado, fila = _companero(db, user, aid, ed["id"], escrito, actual)
+            # Cargarse a uno mismo, repetir a alguien —«30111222, 30.111.222» es la misma
+            # persona— o volver a cargar a quien ya está en el grupo no es un error de quien
+            # lo escribe: se ignora y sigue. Repetido, además, daba dos INSERT con la misma
+            # clave y tiraba abajo la pantalla con un error 500.
+            if estado in ("vos", "en_tu_grupo") or (fila and fila["id"] in vistos):
                 continue
-            elif not is_enrolled(db, fila["id"], ed["id"]):
-                errores.append(f"{fila['full_name']} no está en esta cursada")
-            elif grupo_de(db, fila["id"], aid):
-                errores.append(f"{fila['full_name']} ya está en otro grupo")
-            elif fila["id"] in vistos:
-                # La misma persona escrita dos veces —«30111222, 30.111.222» es la misma— daba
-                # dos INSERT con la misma clave y tiraba abajo la pantalla con un error 500.
-                # Repetir a alguien no es un error de quien lo escribe: se ignora y sigue.
+            if estado != "ok":
+                errores.append(_motivo_companero(estado, fila, escrito))
                 continue
-            else:
-                vistos.add(fila["id"])
-                companeros.append(fila)
+            vistos.add(fila["id"])
+            companeros.append(fila)
         if errores:
-            return redirect(volver, err=" - ".join(errores))
+            return redirect(volver, err=" - ".join(dict.fromkeys(errores)))
         if not companeros:
-            # Cargarse a uno mismo se saltea arriba —ya estás en tu propio grupo—, pero si eso
-            # era todo lo que escribió, lo que se armaba era un grupo de una persona: decía
-            # «grupo armado» y no había con quién.
+            # Si eso era todo lo que escribió, lo que se armaba era un grupo de una persona:
+            # decía «grupo armado» y no había con quién.
             return redirect(volver, err=(
+                "Esas personas ya están en tu grupo." if actual else
                 "Ese es tu propio documento. Cargá el de la persona con la que vas a entregar."))
-        if len(companeros) + 1 > assignment["max_integrantes"]:
+        integrantes = len(miembros_de(db, actual["id"])) if actual else 1
+        if integrantes + len(companeros) > assignment["max_integrantes"]:
             return redirect(volver, err=f"El máximo es de {assignment['max_integrantes']} integrantes por grupo.")
 
         if actual:
-            db.execute("DELETE FROM grupo_miembros WHERE grupo_id = ?", (actual["id"],))
-            gid = actual["id"]
+            gid, nuevos = actual["id"], companeros
         else:
             gid = db.execute(
                 "INSERT INTO grupos (assignment_id, created_at) VALUES (?, ?)", (aid, utcnow())
             ).lastrowid
-        for u in [user, *companeros]:
+            nuevos = [user, *companeros]
+        for u in nuevos:
             db.execute(
                 "INSERT INTO grupo_miembros (grupo_id, user_id, assignment_id) VALUES (?, ?, ?)",
                 (gid, u["id"], aid),
             )
-        nombres = ", ".join(u["full_name"] for u in companeros)
+        nombres = _enumerar([u["full_name"] for u in companeros])
+    if actual:
+        return redirect(volver, msg=f"Sumaste a {nombres} al grupo.")
     return redirect(volver, msg=f"Grupo armado con {nombres}. El cupo y la devolución son del grupo.")
 
 

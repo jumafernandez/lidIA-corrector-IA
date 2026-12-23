@@ -94,35 +94,156 @@
 {% endif %}
 
 {% if assignment.max_integrantes > 1 %}
+{# Cada integrante con la foto que subió, o su inicial. #}
+{% macro integrante(u, vos=false) -%}
+  <li class="integrante">
+    {%- if u.avatar %}<img class="avatar" src="{{ base }}/avatar/{{ u.id }}" alt="">
+    {%- else %}<span class="avatar avatar-inicial">{{ (u.full_name|nombre_pila)[:1]|upper }}</span>{% endif %}
+    <span class="integrante-nombre">{{ u.full_name }}</span>
+    {%- if vos %} <span class="pill pill-mini">vos</span>{% endif %}
+  </li>
+{%- endmacro %}
+{# Un campo por cada lugar libre del grupo. Mientras se escribe el DNI, debajo aparece de
+   quién es: es lo que confirma que se cargó a quien se quería. #}
+{% macro lugares(desde, cuantos) -%}
+  {%- set orden = ['Segundo', 'Tercer', 'Cuarto', 'Quinto', 'Sexto', 'Séptimo', 'Octavo'] %}
+  {%- for i in range(cuantos) %}
+  <label class="grupo-lugar">{{ orden[desde + i - 2] }} integrante{% if not loop.first %} <span class="opcional">(si lo hay)</span>{% endif %}
+    <input name="companero" autocomplete="off" spellcheck="false" placeholder="Su DNI" data-dni{% if loop.first %} required{% endif %}>
+    <span class="grupo-quien" data-quien aria-live="polite"></span>
+  </label>
+  {%- endfor %}
+{%- endmacro %}
 <section class="card">
   <div class="row-between">
     <h2>Tu grupo</h2>
+    {% if grupo %}
+    <span class="pill pill-mini">{{ companeros|length + 1 }} de {{ assignment.max_integrantes }} integrantes</span>
+    {% else %}
     <span class="pill pill-mini">Hasta {{ assignment.max_integrantes }} integrantes</span>
+    {% endif %}
   </div>
   {% if grupo %}
-    <p>Entregás junto a <strong>{% for c in companeros %}{{ c.full_name }}{{ ', ' if not loop.last }}{% else %}nadie todavía{% endfor %}</strong>.
-    El cupo de devoluciones y la entrega definitiva son del grupo: lo que entrega uno, vale para todos.</p>
+    <ul class="integrantes">
+      {{ integrante(user, true) }}
+      {% for c in companeros %}{{ integrante(c) }}{% endfor %}
+    </ul>
+    <p class="muted small">El cupo de devoluciones y la entrega definitiva son del grupo: lo que entrega uno, vale para todos.</p>
     {% if grupo_cerrado %}
       <p class="muted small">El grupo ya tiene entregas, así que quedó cerrado. Si hubo un error, hablá con el equipo docente.</p>
     {% else %}
-    <form method="post" action="{{ base }}/panel/instancia/{{ assignment.id }}/grupo" class="inline"
-          data-confirm="¿Salir del grupo y volver a entregar por tu cuenta?">
-      <input type="hidden" name="action" value="salir">
-      <button type="submit" class="btn small ghost">Salir del grupo</button>
-    </form>
+      {% set libres = assignment.max_integrantes - companeros|length - 1 %}
+      {% if libres > 0 and user.active and course.active %}
+      <details class="grupo-sumar">
+        <summary>Sumar a alguien más</summary>
+        <form method="post" action="{{ base }}/panel/instancia/{{ assignment.id }}/grupo" data-grupo="sumar"
+              data-confirm="" data-buscar="{{ base }}/panel/instancia/{{ assignment.id }}/grupo/dni"
+              data-fotos="{{ base }}/avatar/">
+          {{ lugares(companeros|length + 2, libres) }}
+          <button type="submit" class="btn small primary">Sumar al grupo</button>
+        </form>
+      </details>
+      {% endif %}
+      <form method="post" action="{{ base }}/panel/instancia/{{ assignment.id }}/grupo" class="inline"
+            data-confirm="¿Salir del grupo y volver a entregar por tu cuenta?">
+        <input type="hidden" name="action" value="salir">
+        <button type="submit" class="btn small ghost">Salir del grupo</button>
+      </form>
     {% endif %}
   {% elif user.active and course.active %}
-    <p class="muted">Podés hacer este trabajo en grupo. Cargá el DNI de tus compañeros: todo el grupo
-    comparte el mismo cupo y la misma devolución.</p>
-    <form method="post" action="{{ base }}/panel/instancia/{{ assignment.id }}/grupo">
-      <label>DNI de tus compañeros
-        <input name="companeros" required placeholder="30123456, 28987654">
-        <span class="ayuda">Separados por coma. Tienen que estar en esta cursada y no pertenecer a otro grupo.</span>
-      </label>
+    <p class="muted">Podés hacer este trabajo en un grupo de hasta {{ assignment.max_integrantes }} personas.
+    Cargá el DNI de cada integrante: el grupo comparte el cupo de devoluciones y la entrega definitiva.</p>
+    {% if entregas %}
+    <p class="flash warn">Ya presentaste versiones por tu cuenta. Si armás el grupo, cuentan para el cupo
+    del grupo junto con las de los demás, y el grupo queda cerrado desde el primer momento.</p>
+    {% endif %}
+    <form method="post" action="{{ base }}/panel/instancia/{{ assignment.id }}/grupo" data-grupo="armar"
+          data-confirm="" data-buscar="{{ base }}/panel/instancia/{{ assignment.id }}/grupo/dni"
+          data-fotos="{{ base }}/avatar/">
+      <ul class="integrantes">{{ integrante(user, true) }}</ul>
+      {{ lugares(2, assignment.max_integrantes - 1) }}
       <button type="submit" class="btn small primary">Armar grupo</button>
     </form>
   {% endif %}
 </section>
+<script>
+(function () {
+  // Mientras se escribe un DNI se busca de quién es, y el nombre aparece debajo del campo.
+  // Sin esto el formulario igual funciona: el servidor revisa todo al enviarlo.
+  const enumerar = n => n.length < 2 ? n.join("") : n.slice(0, -1).join(", ") + " y " + n[n.length - 1];
+  document.querySelectorAll("form[data-grupo]").forEach(f => {
+    const campos = [...f.querySelectorAll("[data-dni]")];
+    const persona = new Map(), turno = new Map(), espera = new Map();
+
+    function pintar(campo, estado, dato) {
+      const q = campo.parentElement.querySelector("[data-quien]");
+      campo.dataset.estado = estado;
+      campo.classList.toggle("ok", estado === "ok");
+      campo.classList.toggle("mal", estado === "mal");
+      q.className = "grupo-quien " + estado;
+      q.replaceChildren();
+      if (estado === "buscando") q.textContent = "Buscando…";
+      if (estado === "mal") q.textContent = dato;
+      if (estado === "ok") {
+        let a;
+        if (dato.foto) { a = document.createElement("img"); a.alt = ""; a.src = f.dataset.fotos + dato.id; }
+        else { a = document.createElement("span"); a.textContent = dato.inicial || "?"; a.classList.add("avatar-inicial"); }
+        a.classList.add("avatar");
+        const n = document.createElement("strong"); n.textContent = dato.nombre;
+        const t = document.createElement("span"); t.className = "tilde"; t.textContent = "✓ en esta cursada";
+        q.append(a, n, t);
+      }
+    }
+
+    function confirmacion() {
+      const nombres = campos.map(c => persona.get(c)).filter(Boolean).map(p => p.nombre);
+      if (!nombres.length) { f.dataset.confirm = ""; return; }
+      f.dataset.confirm = f.dataset.grupo === "sumar"
+        ? `¿Sumar a ${enumerar(nombres)} al grupo? Lo que haya presentado por su cuenta pasa a ser del grupo, y con la primera entrega el grupo queda cerrado.`
+        : `¿Armar el grupo con ${enumerar(nombres)}? Con la primera entrega queda cerrado, y lo que alguien ya haya presentado por su cuenta pasa a ser del grupo.`;
+    }
+
+    async function buscar(campo) {
+      clearTimeout(espera.get(campo)); espera.delete(campo);
+      const dni = campo.value.trim();
+      const mio = (turno.get(campo) || 0) + 1; turno.set(campo, mio);
+      persona.set(campo, null); confirmacion();
+      if (!dni) { pintar(campo, "vacio"); return; }
+      pintar(campo, "buscando");
+      let r;
+      try {
+        const resp = await fetch(f.dataset.buscar + "?dni=" + encodeURIComponent(dni),
+                                 { credentials: "same-origin", headers: { Accept: "application/json" } });
+        r = await resp.json();
+      } catch (e) { r = null; }
+      if (turno.get(campo) !== mio) return;           // llegó tarde: ya escribió otra cosa
+      if (!r || (!r.ok && !r.motivo)) { pintar(campo, "vacio"); return; }   // sin red: decide el servidor
+      if (r.ok && campos.some(c => c !== campo && persona.get(c) && persona.get(c).id === r.id)) {
+        pintar(campo, "mal", "Esa persona ya está cargada en otro campo."); return;
+      }
+      if (r.ok) { persona.set(campo, r); pintar(campo, "ok", r); confirmacion(); }
+      else pintar(campo, "mal", r.motivo);
+    }
+
+    campos.forEach(c => {
+      c.addEventListener("input", () => {
+        clearTimeout(espera.get(c));
+        persona.set(c, null); confirmacion();
+        pintar(c, "vacio");
+        espera.set(c, setTimeout(() => buscar(c), 400));
+      });
+      c.addEventListener("blur", () => { if (espera.has(c)) buscar(c); });
+    });
+
+    // Con un DNI que ya se sabe que no sirve, no se envía: se vuelve al campo. Va antes que
+    // la confirmación de base.html, que se engancha después.
+    f.addEventListener("submit", ev => {
+      const malo = campos.find(c => c.dataset.estado === "mal");
+      if (malo) { ev.preventDefault(); ev.stopImmediatePropagation(); malo.focus(); }
+    });
+  });
+})();
+</script>
 {% endif %}
 
 {% if not ventana_abierta %}
