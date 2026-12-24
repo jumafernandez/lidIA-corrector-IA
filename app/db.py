@@ -202,6 +202,17 @@ CREATE TABLE IF NOT EXISTS recordatorios (
     enviado_at TEXT NOT NULL,
     PRIMARY KEY (user_id, assignment_id, cierre, dias)
 );
+
+-- Lo que se validó antes de que cerrara un examen y falta mandar: se anota al validar y se
+-- borra cuando salió (`publicacion.py`). Una fila por persona y por cosa, para poder
+-- reintentar lo que falló sin repetirle nada a quien ya lo recibió.
+CREATE TABLE IF NOT EXISTS por_publicar (
+    submission_id INTEGER NOT NULL REFERENCES submissions(id) ON DELETE CASCADE,
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    que TEXT NOT NULL CHECK (que IN ('correo', 'campus')),
+    intentos INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (submission_id, user_id, que)
+);
 """
 
 # Configuración global (transversal). La consigna, rúbrica, indicaciones y cupos
@@ -247,6 +258,13 @@ def nombre_completo(apellido: str, nombre: str) -> str:
     if apellido and nombre:
         return f"{apellido}, {nombre}"
     return apellido or nombre
+
+
+def first_name(full_name: str) -> str:
+    full_name = (full_name or "").strip()
+    if "," in full_name:  # "Gómez, María"
+        return full_name.split(",", 1)[1].strip().split(" ")[0]
+    return full_name.split(" ")[0] if full_name else ""
 
 
 def partir_nombre(completo: str) -> tuple[str, str]:
@@ -922,19 +940,10 @@ def momento_cierre(assignment) -> str:
     return _momento((assignment["fecha_cierre"] or "").strip(), inicio=False)
 
 
-def publicacion_diferida(assignment) -> bool:
-    """¿La devolución de la entrega definitiva espera al cierre de la instancia?
-
-    En un examen con hora de cierre —escrito o multiple choice—, quien entrega a los diez
-    minutos no puede ver la corrección mientras el resto sigue rindiendo: la devolución
-    trae las respuestas esperadas. Se publica al cierre, esté validada o no, y hasta
-    entonces no se manda correo ni nota al campus. Una práctica abierta con plazo no es
-    un examen: ahí la devolución inmediata es justamente el punto.
-    """
-    if "tipo" not in assignment.keys() or assignment["tipo"] not in ("escrito", "choice"):
-        return False
-    hasta = momento_cierre(assignment)
-    return bool(hasta) and ahora_local() <= hasta
+def examen_con_cierre(assignment) -> bool:
+    """¿Es un examen —escrito o multiple choice— con hora de cierre?"""
+    return ("tipo" in assignment.keys() and assignment["tipo"] in ("escrito", "choice")
+            and bool(momento_cierre(assignment)))
 
 
 def publicacion_diferida(assignment) -> bool:
@@ -943,28 +952,11 @@ def publicacion_diferida(assignment) -> bool:
     En un examen con hora de cierre —escrito o multiple choice—, quien entrega a los diez
     minutos no puede ver la corrección mientras el resto sigue rindiendo: la devolución
     trae las respuestas esperadas. Se publica al cierre, esté validada o no, y hasta
-    entonces no se manda correo ni nota al campus. Una práctica abierta con plazo no es
-    un examen: ahí la devolución inmediata es justamente el punto.
+    entonces no se manda correo ni nota al campus: salen después del cierre, desde
+    `publicacion.py`. Una práctica abierta con plazo no es un examen: ahí la devolución
+    inmediata es justamente el punto.
     """
-    if "tipo" not in assignment.keys() or assignment["tipo"] not in ("escrito", "choice"):
-        return False
-    hasta = momento_cierre(assignment)
-    return bool(hasta) and ahora_local() <= hasta
-
-
-def publicacion_diferida(assignment) -> bool:
-    """¿La devolución de la entrega definitiva espera al cierre de la instancia?
-
-    En un examen con hora de cierre —escrito o multiple choice—, quien entrega a los diez
-    minutos no puede ver la corrección mientras el resto sigue rindiendo: la devolución
-    trae las respuestas esperadas. Se publica al cierre, esté validada o no, y hasta
-    entonces no se manda correo ni nota al campus. Una práctica abierta con plazo no es
-    un examen: ahí la devolución inmediata es justamente el punto.
-    """
-    if "tipo" not in assignment.keys() or assignment["tipo"] not in ("escrito", "choice"):
-        return False
-    hasta = momento_cierre(assignment)
-    return bool(hasta) and ahora_local() <= hasta
+    return examen_con_cierre(assignment) and ahora_local() <= momento_cierre(assignment)
 
 
 def ahora_local() -> str:

@@ -1,7 +1,7 @@
 """Aviso por correo del estado de las cursadas, para el equipo docente.
 
-El inicio ya muestra lo que hay para hacer —la cola de devoluciones sin firmar y las
-instancias que siguen recibiendo entregas—, pero eso solo lo ve quien entra. Y el momento
+El inicio ya muestra lo que hay para hacer —las definitivas por revisar y las instancias
+que siguen recibiendo entregas—, pero eso solo lo ve quien entra. Y el momento
 en que más hace falta mirarlo es justo cuando nadie entra: la cursada terminó, las clases
 se acabaron, y el plazo de entrega sigue corriendo semanas más.
 
@@ -27,9 +27,8 @@ import logging
 import sys
 from datetime import datetime, timedelta, timezone
 
-from . import cierre, emailer, recordatorios
-from .db import (AR_TZ, fecha_corta, final_activa, get_db, grupo_de, init_db, miembros_de,
-                 periodo_sql)
+from . import cierre, emailer, publicacion, recordatorios
+from .db import AR_TZ, fecha_corta, get_db, init_db, momento_cierre, periodo_sql
 
 log = logging.getLogger("lidia.avisos")
 
@@ -70,11 +69,6 @@ HORA_DESDE, HORA_HASTA = 7, 21
 # primera hora, con el día por delante para entregar. Eso vive en `recordatorios.py`.
 HORA_RESUMEN, VENTANA_RESUMEN = 20, 3
 
-# Cuántas líneas de cada bloque entran en el cuerpo del correo. Pasado eso el correo deja
-# de ser un aviso y pasa a ser un listado, que es lo que la aplicación ya hace mejor: lo
-# que no entra se cuenta («y 12 más») y se mira entrando.
-TOPE = 10
-
 
 def _cond(col: str, ids) -> tuple[str, list]:
     """Condición de alcance. None = coordinación (ve todo); lista vacía = nada."""
@@ -104,7 +98,26 @@ def pendientes_de(db, ids):
              ORDER BY s.created_at""", args).fetchall()
 
 
-def abiertas_de(db, ids, hoy: str):
+def empezadas(db, donde: str, args, hoy: str) -> list:
+    """Las instancias que cumplen `donde`, cada una con su cursada. Primero la que cierra antes.
+
+    Las que todavía no empezaron quedan afuera: «29 sin entregar» en algo que nadie puede
+    entregar aún no dice nada. Si ya hay alguna entrega, empezó, diga lo que diga la fecha.
+    """
+    return db.execute(
+        f"""SELECT a.*, ed.fecha_fin, c.name AS materia, {periodo_sql('ed')} AS periodo
+              FROM assignments a
+              JOIN course_editions ed ON ed.id = a.edition_id
+              JOIN courses c ON c.id = ed.course_id
+             WHERE {donde} AND a.active = 1
+                   AND ((COALESCE(ed.fecha_inicio, '') <= ?
+                         AND substr(COALESCE(a.fecha_apertura, ''), 1, 10) <= ?)
+                        OR EXISTS (SELECT 1 FROM submissions s WHERE s.assignment_id = a.id))
+             ORDER BY COALESCE(NULLIF(a.fecha_cierre, ''), '9999'), a.id""",
+        (*args, hoy, hoy)).fetchall()
+
+
+def abiertas_de(db, ids, hoy: str) -> list[dict]:
     """Instancias que todavía reciben entregas y donde falta gente por entregar.
 
     Una sola regla, a propósito. Cubre lo que está por vencer y también lo que quedó
@@ -113,49 +126,51 @@ def abiertas_de(db, ids, hoy: str):
     nadie mira. Lo que ya entregó todo el mundo no aparece: no hay nada que hacer ahí.
     """
     filtro, args = _cond("a.edition_id", ids)
-    filas = db.execute(
-        f"""SELECT a.id, a.name, a.fecha_cierre, a.edition_id, ed.fecha_fin,
-                   c.name AS materia, {periodo_sql('ed')} AS periodo
-              FROM assignments a
-              JOIN course_editions ed ON ed.id = a.edition_id
-              JOIN courses c ON c.id = ed.course_id
-             WHERE {filtro} AND ed.active = 1 AND a.active = 1 AND a.requiere_revision = 1
-                   AND (COALESCE(a.fecha_cierre, '') = '' OR a.fecha_cierre >= ?)
-             ORDER BY COALESCE(NULLIF(a.fecha_cierre, ''), '9999'), a.id""",
-        (*args, hoy)).fetchall()
-    filas = [{**dict(f), **avance(db, f["id"], f["edition_id"])} for f in filas]
-    return [f for f in filas if f["entregaron"] < f["inscriptos"]]
+    filas = empezadas(
+        db, f"{filtro} AND ed.active = 1 AND a.requiere_revision = 1"
+            " AND (COALESCE(a.fecha_cierre, '') = '' OR a.fecha_cierre >= ?)", (*args, hoy), hoy)
+    filas = [{**dict(f), **avance(db, f)} for f in filas]
+    return [f for f in filas if f["definitiva"] < f["total"]]
 
 
-def avance(db, assignment_id: int, edition_id: int) -> dict:
-    """Cómo viene una entrega, contada por persona: quién presentó la definitiva, quién está
-    en camino y quién todavía no empezó. Los tres suman el estudiantado al que le corre el
-    plazo.
+def avance(db, assignment) -> dict:
+    """Cómo viene una entrega: cuántas personas presentaron la definitiva, cuántas van por una
+    versión preliminar, a cuántas se les reabrió y la tienen que volver a presentar, y cuántas
+    no entregaron nada. Las cuatro suman `total`, el estudiantado al que le corre el plazo.
 
-    Las reglas son las de los recordatorios, para que el inicio, este correo y el que recibe
-    el estudiantado no se contradigan: en un trabajo grupal lo que entrega uno vale para todo
-    el grupo, y una definitiva reabierta vuelve a estar en camino.
+    `por_revisar` va aparte: son las definitivas que esperan al equipo docente, contadas por
+    entrega, porque eso es lo que hay para corregir.
+
+    Son los números de la pantalla de entregas, del inicio y del correo al equipo docente. El
+    estado de cada persona lo dice `recordatorios.que_falta`, para que tampoco se contradigan
+    con el correo que recibe el estudiantado: en un trabajo grupal, lo que entrega uno vale
+    para todo el grupo.
     """
-    personas = recordatorios.cursantes(db, edition_id)
-    cuenta = {"inscriptos": len(personas), "entregaron": 0, "en_curso": 0, "sin_empezar": 0}
+    personas = recordatorios.cursantes(db, assignment["edition_id"])
+    cuenta = {"total": len(personas), "definitiva": 0, "preliminar": 0, "reentrega": 0, "nada": 0}
     for u in personas:
-        if final_activa(db, u["id"], assignment_id):
-            cuenta["entregaron"] += 1
-            continue
-        grupo = grupo_de(db, u["id"], assignment_id)
-        ids = [m["id"] for m in miembros_de(db, grupo["id"])] if grupo else [u["id"]]
-        empezo = db.execute(
-            f"SELECT 1 FROM submissions WHERE user_id IN ({','.join('?' * len(ids))})"
-            " AND assignment_id = ? LIMIT 1", (*ids, assignment_id)).fetchone()
-        cuenta["en_curso" if empezo else "sin_empezar"] += 1
+        falta = recordatorios.que_falta(db, u["id"], assignment)
+        cuenta["definitiva" if not falta else "reentrega" if falta["reabierta"]
+               else "preliminar" if falta["preliminares"] else "nada"] += 1
+    cuenta["por_revisar"] = db.execute(
+        "SELECT COUNT(*) AS n FROM submissions WHERE assignment_id = ? AND kind = 'final'"
+        " AND status = 'pendiente'", (assignment["id"],)).fetchone()["n"]
     return cuenta
 
 
-def en_numeros(a: dict) -> list[str]:
-    """«2 entregaron», «6 en curso», «21 sin empezar»: lo mismo en el inicio y en el correo."""
-    n = a["entregaron"]
-    return [f"{n} entregó" if n == 1 else f"{n} entregaron",
-            f"{a['en_curso']} en curso", f"{a['sin_empezar']} sin empezar"]
+def en_numeros(a: dict) -> list[tuple[int, str]]:
+    """(8, «solo con preliminar»), (4, «con definitiva»), (17, «sin entregar»): las mismas
+    palabras en las tres partes.
+
+    En un examen no hay versiones preliminares, así que no se nombran; las reentregas, cuando
+    hay alguna.
+    """
+    return [(n, rotulo) for n, rotulo, va in (
+        (a["preliminar"], "solo con preliminar", a["max_practicas"]),
+        (a["definitiva"], "con definitiva", True),
+        (a["nada"], "sin entregar", True),
+        (a["reentrega"], "con reentrega pendiente", a["reentrega"]),
+    ) if va]
 
 
 def panorama(db, user, ahora: datetime | None = None) -> dict:
@@ -183,12 +198,12 @@ def firma(p: dict) -> str:
     """Resumen estable de lo informado, para saber si hubo novedades desde el último aviso.
 
     Entra el recuento de entregas y no solo los identificadores: una entrega nueva en una
-    instancia abierta es una novedad aunque todavía no haya nada para firmar.
+    instancia abierta es una novedad aunque todavía no haya nada por revisar.
     """
     if not hay_algo(p):
         return ""
     partes = [f"p{r['id']}" for r in p["pendientes"]]
-    partes += [f"a{r['id']}:{r['entregaron']}/{r['inscriptos']}" for r in p["abiertas"]]
+    partes += [f"a{r['id']}:{r['definitiva']}/{r['total']}" for r in p["abiertas"]]
     partes += [f"c{r['id']}" for r in p["cerradas"]]
     return hashlib.sha256("|".join(partes).encode("utf-8")).hexdigest()[:16]
 
@@ -235,110 +250,55 @@ def toca(user, p: dict, ahora: datetime) -> tuple[bool, str]:
 # ------------------------------------------------------------------ redacción
 
 def _espera(created_at: str, ahora: datetime) -> int:
-    """Días que lleva esperando una entrega. Las fechas se guardan en UTC."""
+    """Días que lleva esperando una entrega, de almanaque: la de anoche no es «de hoy». Las
+    fechas se guardan en UTC."""
     d = _desde_iso((created_at or "").replace(" ", "T"))
     if not d:
         return 0
     if d.tzinfo is AR_TZ or d.tzinfo is None:
         d = d.replace(tzinfo=timezone.utc)
-    return max(0, (ahora - d).days)
+    return max(0, (ahora.date() - d.astimezone(AR_TZ).date()).days)
+
+
+# Plazo que cierra dentro de esta cantidad de días: ahí ya no alcanza con saberlo, hay que
+# decidir si se recuerda, si se extiende o si se deja cerrar.
+INMINENTE = 7
 
 
 def resumen(p: dict, ahora: datetime) -> dict:
-    """El correo en forma de tablero: dos números y las alertas que los explican.
+    """El correo en forma de tablero: lo que espera revisión y los números de cada entrega
+    abierta, que son los de las tarjetas de la pantalla de entregas.
 
     Deliberadamente no lleva la lista de quién entregó qué. El correo avisa que hay algo
     y qué tan apurado es; el detalle se mira entrando, que es donde además se puede hacer
     algo al respecto. Un correo que repite la pantalla entera obliga a leerlo dos veces.
     """
     hoy = ahora.date()
-    esperas = sorted((_espera(r["created_at"], ahora) for r in p["pendientes"]), reverse=True)
-
     abiertas = []
     for r in p["abiertas"]:
-        cierre = (r["fecha_cierre"] or "").strip()
-        dias = None
-        if cierre:
-            try:
-                dias = (datetime.fromisoformat(cierre[:10]).date() - hoy).days
-            except ValueError:
-                dias = None
-        fin = (r["fecha_fin"] or "").strip()
+        cursada, fin = f"{r['materia']} {r['periodo']}", (r["fecha_fin"] or "").strip()[:10]
+        if fin and fin < hoy.isoformat():
+            cursada += f", terminada el {fecha_corta(fin)}"
+        vence = recordatorios.vencimiento(r)
+        dias = (vence[0] - hoy).days if vence else None
+        # El correo sale a la noche: un examen de hoy a la tarde ya cerró.
+        cerro = bool(vence) and momento_cierre(r) < ahora.strftime("%Y-%m-%dT%H:%M")
         abiertas.append({
-            "instancia": r["name"], "cursada": f"{r['materia']} {r['periodo']}",
-            "cierre": fecha_corta(cierre), "dias": dias,
-            "termino": bool(fin and fin[:10] < hoy.isoformat()), "fin": fecha_corta(fin),
-            "faltan": r["inscriptos"] - r["entregaron"],
-            "entregaron": r["entregaron"], "inscriptos": r["inscriptos"],
-            "en_curso": r["en_curso"], "sin_empezar": r["sin_empezar"],
+            "instancia": r["name"], "cursada": cursada, "total": r["total"],
+            "definitiva": r["definitiva"], "numeros": en_numeros(r),
+            "apremia": dias is not None and dias <= INMINENTE and not cerro,
+            "cuando": ("sin fecha de cierre" if dias is None else "cerró hoy" if cerro
+                       else "cierra hoy" if dias <= 0
+                       else "cierra mañana" if dias == 1 else f"cierra en {dias} días" if dias <= INMINENTE
+                       else f"cierra el {fecha_corta(vence[0].isoformat())}"),
         })
-
-    cerradas = [{"cursada": f"{r['materia']} {r['periodo']}",
-                 "cuando": fecha_corta((r["cerrada_at"] or "")[:10])} for r in p["cerradas"]]
-
-    plazos = [a["dias"] for a in abiertas if a["dias"] is not None]
     return {
-        "para_firmar": len(p["pendientes"]),
-        "espera_max": esperas[0] if esperas else 0,
-        "abiertas": len(abiertas),
-        "cierra_en": min(plazos) if plazos else None,
-        "faltan": sum(a["faltan"] for a in abiertas),
-        "en_curso": sum(a["en_curso"] for a in abiertas),
-        "cerradas": len(cerradas),
-        "alertas": _alertas(abiertas, esperas, cerradas),
+        "por_revisar": len(p["pendientes"]),
+        "espera_max": max((_espera(r["created_at"], ahora) for r in p["pendientes"]), default=0),
+        "abiertas": abiertas,
+        "cerradas": [{"cursada": f"{r['materia']} {r['periodo']}",
+                      "cuando": fecha_corta((r["cerrada_at"] or "")[:10])} for r in p["cerradas"]],
     }
-
-
-# Días a partir de los cuales una firma pendiente deja de ser «lo de ayer». Una semana es
-# lo que tarda una devolución en llegar tarde: el trabajo siguiente ya está en curso.
-DEMORA = 7
-# Plazo que cierra dentro de esta cantidad de días: ahí ya no alcanza con saberlo, hay que
-# decidir si se recuerda, si se extiende o si se deja cerrar.
-INMINENTE = 7
-
-
-def _alertas(abiertas: list, esperas: list, cerradas: list) -> list[dict]:
-    """Lo que apremia, telegráfico: un título y los datos sueltos al lado.
-
-    Es lo único que el correo argumenta, y lo argumenta sin oraciones: quien lo abre en el
-    teléfono tiene que poder decidir si entra o no sin leer un párrafo. Todo lo demás son
-    dos números.
-    """
-    urgentes, avisos = [], []
-
-    viejas = [d for d in esperas if d >= DEMORA]
-    if viejas:
-        n = len(viejas)
-        urgentes.append({
-            "nivel": "urgente", "cursada": "",
-            "titulo": f"{n} devolución{'es' if n != 1 else ''} sin firmar",
-            "datos": [f"hace más de {DEMORA} días", f"la más vieja, {viejas[0]}"],
-        })
-
-    for a in abiertas:
-        d, cuenta = a["dias"], en_numeros(a)
-        if d is not None and d <= INMINENTE:
-            urgentes.append({
-                "nivel": "urgente", "titulo": a["instancia"], "cursada": a["cursada"],
-                "datos": ["cierra hoy" if d == 0
-                          else f"cierra en {d} día{'s' if d != 1 else ''}", *cuenta],
-            })
-        elif a["termino"]:
-            avisos.append({
-                "nivel": "aviso", "titulo": a["instancia"], "cursada": a["cursada"],
-                "datos": [f"cursada terminada el {a['fin']}", *cuenta],
-            })
-        elif d is None:
-            avisos.append({
-                "nivel": "aviso", "titulo": a["instancia"], "cursada": a["cursada"],
-                "datos": ["sin fecha de cierre", *cuenta],
-            })
-    for c in cerradas:
-        avisos.append({
-            "nivel": "aviso", "titulo": c["cursada"], "cursada": "",
-            "datos": [f"se cerró sola el {c['cuando']}", "ya no recibe entregas"],
-        })
-    return (urgentes + avisos)[:TOPE]
 
 
 # ------------------------------------------------------------------ ejecución
@@ -417,7 +377,7 @@ def _docentes(args) -> None:
         if args.verbose or f["enviado"] or "--dry-run" in f["motivo"]:
             marca = "->" if f["enviado"] or "--dry-run" in f["motivo"] else "  "
             print(f"{marca} {f['nombre']} <{f['email'] or 'sin correo'}>: "
-                  f"{f['pendientes']} para firmar, {f['abiertas']} abiertas - {f['motivo']}")
+                  f"{f['pendientes']} por revisar, {f['abiertas']} abiertas - {f['motivo']}")
     if not args.dry_run:
         print(f"{len(enviados)} aviso(s) enviado(s) de {len(filas)} docente(s) revisado(s).")
 
@@ -437,11 +397,22 @@ def _estudiantes(args) -> None:
         print(f"{sum(f['enviado'] for f in filas)} recordatorio(s) enviado(s) al estudiantado.")
 
 
+def _publicaciones(args) -> None:
+    filas = publicacion.correr(dry_run=args.dry_run, forzar=args.forzar, solo=args.solo)
+    for f in filas:
+        if args.verbose or args.dry_run or f["enviado"]:
+            print(f"{'->' if f['enviado'] else '  '} {f['nombre']}: devolución de {f['instancia']},"
+                  f" {f['que']} - {f['motivo']}")
+    if not args.dry_run:
+        print(f"{sum(f['enviado'] for f in filas)} envío(s) de exámenes que ya cerraron.")
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(
         prog="python -m app.avisos",
-        description="Manda a cada docente el estado de sus cursadas, según lo que eligió, y"
-                    " le recuerda el cierre a quien todavía no entregó.")
+        description="Manda a cada docente el estado de sus cursadas, según lo que eligió, le"
+                    " recuerda el cierre a quien todavía no entregó, y manda las devoluciones"
+                    " de examen que esperaban el cierre.")
     ap.add_argument("--dry-run", action="store_true",
                     help="dice qué haría y a quién, sin mandar ni anotar nada")
     ap.add_argument("--forzar", action="store_true",
@@ -457,7 +428,7 @@ def main(argv=None) -> int:
     # Cada parte por su lado: que falle una no puede dejar a la otra sin salir. El código de
     # salida igual lo cuenta, para que systemd marque la corrida como fallida y se vea.
     fallo = 0
-    for parte in (_docentes, _estudiantes):
+    for parte in (_docentes, _estudiantes, _publicaciones):
         try:
             parte(args)
         except Exception:  # noqa: BLE001

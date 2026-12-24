@@ -71,7 +71,7 @@ y no evaluó la coherencia con lo propuesto: ese criterio lo tenés que mirar vo
 {{ tira_niveles(niveles) }}
 
 <p class="muted">{{ course.name }} - {{ assignment.name }} - {{ sub.created_at|fecha }} hs - {{ sub.original_filename or 'texto pegado' }} - {{ sub.text_chars }} caracteres
-  {% if correos %} - al validar se notifica a {{ correos }}{% if not smtp_ok %} <em>(SMTP sin configurar: quedará solo en la app)</em>{% endif %}{% endif %}</p>
+  {% if correos %} - {{ 'después del cierre' if embargo else 'al validar' }} se notifica a {{ correos }}{% if not smtp_ok %} <em>(SMTP sin configurar: quedará solo en la app)</em>{% endif %}{% endif %}</p>
 {% if embargo %}
 <div class="flash warn">Este examen cierra el <strong>{{ publica_el|fecha_corta }}</strong>. Lo que valides queda guardado,
   pero el estudiante lo ve recién al cierre; el correo y la nota al campus se mandan después.</div>

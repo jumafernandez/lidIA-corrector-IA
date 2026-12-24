@@ -59,6 +59,7 @@ def _cursada(course) -> str:
 _ACENTO = "#0b7f99"
 _CIAN = "#3fd2f2"
 _AMARILLO = "#f5b942"
+_NARANJA = "#e8590c"   # el de «por revisar» en la aplicación
 _TINTA = "#0e1626"
 _TEXTO = "#3a475c"
 _TENUE = "#66758a"
@@ -193,14 +194,16 @@ def _sin_md(texto: str) -> str:
 # ------------------------------------------------------------------ situaciones
 
 def devolucion_aprobada(alumno: str, course, assignment, feedback_md: str, nota=None,
-                        grupal: bool = False) -> tuple:
-    """El equipo docente firmó la corrección de una entrega final."""
+                        grupal: bool = False, revisada: bool = True) -> tuple:
+    """La devolución de una entrega final. `revisada` = la firmó alguien del equipo docente;
+    en un examen que no lleva revisión se firma sola, y el correo no puede decir otra cosa."""
     cursada = _cursada(course)
     inst = assignment["name"]
     asunto = f"Tu devolución de «{inst}» — {cursada}" if cursada else f"Tu devolución de «{inst}»"
 
     cual = f"la entrega de tu grupo en «{inst}»" if grupal else f"tu entrega de «{inst}»"
-    intro = f"Hola {alumno}: el equipo docente revisó y validó la devolución de {cual}."
+    intro = f"Hola {alumno}: " + (f"el equipo docente revisó y validó la devolución de {cual}."
+                                  if revisada else f"ya está la devolución de {cual}.")
     nota_txt = "" if nota is None else f"\n\nNota: {nota:g} (de 10)."
     nota_html = "" if nota is None else f'<p class="nota">Nota: {nota:g} de 10</p>'
 
@@ -277,15 +280,20 @@ def recuperacion(nombre: str, login: str, enlace: str) -> tuple:
                   enlace, "Elegir mi contraseña")
 
 
-def _tarjeta(numero: int | str, titulo: str, pie: str) -> str:
-    """Un número grande con su rótulo. Es lo primero que se ve y a veces lo único que se lee."""
+def _tarjeta(numero: int | str, titulo: str, pie: str, por_revisar: bool = False) -> str:
+    """Un número grande con su rótulo. Es lo primero que se ve y a veces lo único que se lee.
+
+    `por_revisar` = con el color que eso tiene en la aplicación: es trabajo de quien lo lee.
+    """
+    fondo, borde, color = (("#fff5ef", "#f8d5c0", _NARANJA) if por_revisar
+                           else ("#f0f7fa", "#d8e9ef", _ACENTO))
     pie_html = (f'<div style="font-family:{_FUENTE};font-size:12px;color:{_TENUE};'
                 f'margin-top:3px">{pie}</div>' if pie else "")
     return (
         f'<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"'
-        f' style="background:#f0f7fa;border:1px solid #d8e9ef;border-radius:12px">'
+        f' style="background:{fondo};border:1px solid {borde};border-radius:12px">'
         f'<tr><td style="padding:14px 16px">'
-        f'<div style="font-family:{_FUENTE};font-size:34px;font-weight:700;color:{_ACENTO};'
+        f'<div style="font-family:{_FUENTE};font-size:34px;font-weight:700;color:{color};'
         f'line-height:1">{numero}</div>'
         f'<div style="font-family:{_FUENTE};font-size:13px;font-weight:700;color:{_TINTA};'
         f'margin-top:4px">{titulo}</div>{pie_html}'
@@ -314,98 +322,110 @@ def _alerta(a: dict) -> str:
     )
 
 
-def aviso_estado(nombre: str, r: dict, enlace: str) -> tuple:
-    """El estado de las cursadas de un docente: dos números y lo que apremia.
+# Cuántas entregas abiertas entran en el cuerpo del aviso docente, primero las que cierran
+# antes. Pasado eso deja de ser un aviso y pasa a ser un listado, que es lo que la aplicación
+# ya hace mejor: lo que no entra se cuenta («y 3 más») y se mira entrando.
+_TOPE_ABIERTAS = 5
 
-    No trae la lista de entregas ni de estudiantes a propósito. El correo sirve para
-    decidir si hay que entrar, y para eso alcanzan un número y una alerta; el detalle está
-    en la aplicación, que es además donde se puede hacer algo con él.
+
+def _entrega_abierta(a: dict) -> str:
+    """Una entrega que sigue abierta: cuál es, cuándo cierra y sus tarjetas."""
+    cuando = escape(a["cuando"])
+    if a["apremia"]:
+        cuando = (f'<span style="background:#fff4cc;color:#7a5200;font-weight:700;padding:1px 7px;'
+                  f'border-radius:6px">{cuando}</span>')
+    ancho = 100 // len(a["numeros"])
+    celdas = "".join(
+        f'<td width="{ancho}%" valign="top" style="padding:10px 8px 10px 10px;font-family:{_FUENTE};'
+        f'border-left:{"0" if i == 0 else f"1px solid #d8e9ef"}">'
+        f'<div style="font-size:22px;font-weight:700;color:{_ACENTO};line-height:1.1;'
+        f'white-space:nowrap">{n}<span style="font-size:12px;font-weight:400;color:{_TENUE}">'
+        f' de {a["total"]}</span></div>'
+        f'<div style="font-size:12px;color:{_TEXTO};line-height:1.35;margin-top:3px">{rotulo}</div></td>'
+        for i, (n, rotulo) in enumerate(a["numeros"]))
+    return (
+        f'<div style="font-family:{_FUENTE};font-size:15px;font-weight:700;color:{_TINTA};'
+        f'line-height:1.35;margin:20px 0 2px">{escape(a["instancia"])}</div>'
+        f'<div style="font-family:{_FUENTE};font-size:12px;color:{_TENUE};line-height:1.6;'
+        f'margin:0 0 7px">{escape(a["cursada"])} - {cuando}</div>'
+        f'<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"'
+        f' style="background:#f0f7fa;border:1px solid #d8e9ef;border-radius:12px"><tr>{celdas}</tr></table>'
+    )
+
+
+def _asunto_estado(r: dict) -> str:
+    """Primero lo que hay para revisar, que es lo que se alcanza a leer en el teléfono; después
+    el plazo que está por cerrar. Si no hay nada para revisar, cuántas personas ya cumplieron."""
+    n, abiertas = r["por_revisar"], r["abiertas"]
+    cierran = [a for a in abiertas if a["apremia"]]
+    partes = [f"{n} definitiva{'s' if n != 1 else ''} por revisar"] if n else []
+    if len(cierran) > 1:
+        partes.append(f"{len(cierran)} entregas por cerrar")
+    elif cierran:
+        partes.append(f"«{cierran[0]['instancia']}» {cierran[0]['cuando']}")
+    elif not n and len(abiertas) == 1:
+        partes.append(f"«{abiertas[0]['instancia']}»")
+    if not n and len(cierran or abiertas) == 1:
+        a = (cierran or abiertas)[0]
+        partes.append(f"{a['definitiva']} de {a['total']} con definitiva")
+    if not partes and abiertas:
+        partes.append(f"{len(abiertas)} entregas abiertas")
+    if not partes:
+        # Único caso en que el cierre automático titula el correo: cuando es lo único que pasó.
+        n = len(r["cerradas"])
+        partes.append(f"{n} cursada{'s' if n != 1 else ''} cerrada{'s' if n != 1 else ''}")
+    return " - ".join(partes)
+
+
+def aviso_estado(nombre: str, r: dict, enlace: str) -> tuple:
+    """El estado de las entregas de un docente: lo que espera su revisión y cómo viene cada una.
+
+    Son las tarjetas de la pantalla de entregas, con las mismas palabras. No trae la lista de
+    entregas ni de estudiantes a propósito: el correo sirve para decidir si hay que entrar, y
+    el detalle está en la aplicación, que es además donde se puede hacer algo con él.
     """
+    n, abiertas, cerradas = r["por_revisar"], r["abiertas"], r["cerradas"]
+    if not (n or abiertas or cerradas):
+        # Quien llama decide si hay algo que decir; acá solo se redacta. Es mejor que falle acá
+        # y con nombre que armar un mensaje vacío y mandarlo.
+        raise ValueError("no hay nada que informar: no se arma un aviso vacío")
+
     nombre = (nombre or "").strip()
     saludo = f"Hola{', ' + nombre if nombre else ''}:"
-    n_f, n_a = r["para_firmar"], r["abiertas"]
-    cierra = r["cierra_en"]
+    txt, html = [saludo, ""], [f"<p>{escape(saludo)}</p>"]
 
-    partes = []
-    if n_f:
-        partes.append(f"{n_f} para firmar")
-    if cierra is not None and cierra <= 7:
-        partes.append("un plazo cierra hoy" if cierra == 0
-                      else f"un plazo cierra en {cierra} día{'s' if cierra != 1 else ''}")
-    elif n_a:
-        partes.append(f"{n_a} instancia{'s' if n_a != 1 else ''} abierta{'s' if n_a != 1 else ''}")
-    n_c = r.get("cerradas", 0)
-    if n_c and not partes:
-        # Único caso en que el cierre automático titula el correo: cuando es lo único que
-        # pasó. Si además hay cosas para hacer, el asunto las nombra a ellas y el cierre
-        # queda contado entre las alertas, que es donde corresponde.
-        partes.append(f"{n_c} cursada{'s' if n_c != 1 else ''} cerrada{'s' if n_c != 1 else ''}")
-    asunto = "LidIA: " + " - ".join(partes)
-    encabezado = "Tus cursadas, de un vistazo"
+    if n:
+        dias = r["espera_max"]
+        hace = f"hace {dias} día{'s' if dias != 1 else ''}"
+        espera = ((f"entró {hace}" if dias else "entró hoy") if n == 1
+                  else f"la más vieja, {hace}" if dias else "todas de hoy")
+        rotulo = f"definitiva{'s' if n != 1 else ''} por revisar"
+        txt += [f"  ! {n} {rotulo} ({espera})", ""]
+        html.append(f'<div style="margin:2px 0 0">{_tarjeta(n, rotulo, espera, por_revisar=True)}</div>')
 
-    # --- los dos números ---
-    espera = (f"la más vieja, hace {r['espera_max']} día{'s' if r['espera_max'] != 1 else ''}"
-              if r["espera_max"] else "todas de hoy")
-    faltan = (f"falta{'n' if r['faltan'] != 1 else ''} {r['faltan']} entrega"
-              f"{'s' if r['faltan'] != 1 else ''}" if r["faltan"] else "")
-    if faltan and r.get("en_curso"):
-        faltan += f", {r['en_curso']} en curso"
-    cajas = []
-    if n_f:
-        cajas.append((_tarjeta(n_f, "esperan tu firma", espera),
-                      f"{n_f} esperan tu firma ({espera})"))
-    if n_a:
-        cajas.append((_tarjeta(n_a, "siguen recibiendo entregas", faltan),
-                      f"{n_a} siguen recibiendo entregas"
-                      + (f" ({faltan})" if faltan else "")))
+    for a in abiertas[:_TOPE_ABIERTAS]:
+        txt += [f"  {a['instancia']} - {a['cuando']}", f"    {a['cursada']}",
+                "    " + " - ".join(f"{c} {rotulo}" for c, rotulo in a["numeros"]) + f" (de {a['total']})",
+                ""]
+        html.append(_entrega_abierta(a))
+    if m := len(abiertas[_TOPE_ABIERTAS:]):
+        otras = f"Y {m} entrega{'s' if m != 1 else ''} abierta{'s' if m != 1 else ''} más."
+        txt += [f"  {otras}", ""]
+        html.append(f'<p class="chico" style="margin:12px 0 0">{otras}</p>')
 
-    if not cajas and not r["alertas"]:
-        # Quien llama decide si hay algo que decir; acá solo se redacta. Un correo con dos
-        # ceros no se manda nunca, y es mejor que falle acá y con nombre que armar un
-        # mensaje vacío y mandarlo. Las alertas cuentan: un aviso cuyo único contenido es
-        # que se cerró una cursada sola no tiene números, pero tiene algo que decir.
-        raise ValueError("no hay nada que informar: no se arma un aviso sin números ni"
-                         " alertas")
-
-    txt = [saludo, ""]
-    for _, linea in cajas:
-        txt.append(f"  {linea}")
-    if cajas:
-        txt.append("")
-
-    html = [f"<p>{escape(saludo)}</p>"]
-    if len(cajas) == 2:
-        html.append(
-            f'<table role="presentation" width="100%" cellpadding="0" cellspacing="0"'
-            f' border="0" style="margin:2px 0 18px"><tr>'
-            f'<td width="50%" valign="top" style="padding-right:5px">{cajas[0][0]}</td>'
-            f'<td width="50%" valign="top" style="padding-left:5px">{cajas[1][0]}</td>'
-            f'</tr></table>')
-    elif cajas:
-        html.append(f'<div style="margin:2px 0 18px">{cajas[0][0]}</div>')
-
-    # --- lo que apremia ---
-    if r["alertas"]:
-        # Sin números arriba, lo único que trae el aviso es un cierre automático, y eso no
-        # apremia: informa. El rótulo tiene que decir lo que hay abajo.
-        rotulo = "Lo que apremia" if cajas else "Novedades"
-        txt.append(f"{rotulo}:")
-        html.append(f'<div style="font-family:{_FUENTE};font-size:13px;font-weight:700;'
-                    f'color:{_TINTA};margin:0 0 9px">{rotulo}</div>')
-        for a in r["alertas"]:
-            marca = "!" if a["nivel"] == "urgente" else "-"
-            txt.append(f"  {marca} {a['titulo']} - " + " - ".join(a["datos"]))
-            if a["cursada"]:
-                txt.append(f"      {a['cursada']}")
-            html.append(_alerta(a))
-        txt.append("")
+    if cerradas and (n or abiertas):
+        html.append('<div style="height:20px;line-height:20px;font-size:0">&nbsp;</div>')
+    for c in cerradas:
+        datos = [f"se cerró sola el {c['cuando']}", "ya no recibe entregas"]
+        txt += [f"  - {c['cursada']} - " + " - ".join(datos), ""]
+        html.append(_alerta({"nivel": "aviso", "titulo": c["cursada"], "cursada": "", "datos": datos}))
 
     cierre_txt = ("El detalle está en LidIA. Este aviso lo pediste vos y lo podés cambiar o"
                   " apagar cuando quieras, en «Tu cuenta».")
     txt.append(cierre_txt)
-    html.append(f'<p class="chico" style="margin-top:16px">{cierre_txt}</p>')
+    html.append(f'<p class="chico" style="margin-top:20px">{cierre_txt}</p>')
 
-    return _armar(asunto, encabezado, "", "\n".join(txt), "".join(html),
+    return _armar(_asunto_estado(r), "Estado de las entregas", "", "\n".join(txt), "".join(html),
                   enlace, "Ver el detalle")
 
 

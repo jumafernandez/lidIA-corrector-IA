@@ -24,9 +24,10 @@ from fastapi.templating import Jinja2Templates
 from . import (archivos, auth, avisos as avisos_mod, choice as choice_mod,
                circuito as circ, claves,
                examen as examen_mod, intentos,
-               investigacion, lti, lti_storage, modelos, recordatorios, repos)
-from .db import (ahora_local, all_courses, anio_actual, momento_apertura, momento_cierre,
-                 nombre_completo, partir_nombre,
+               investigacion, lti, lti_storage, modelos, publicacion, recordatorios, repos)
+from .db import (ahora_local, all_courses, anio_actual, examen_con_cierre, momento_apertura,
+                 momento_cierre,
+                 first_name, nombre_completo, partir_nombre,
                  periodo_sql, ventana_entrega, fecha_corta, assignment_cfg,
                  assignment_items, can_access_edition,
                  inscripcion_habilitada,
@@ -75,13 +76,6 @@ def fecha(value: str) -> str:
         return dt.astimezone(AR_TZ).strftime("%d/%m/%Y %H:%M")
     except (ValueError, TypeError):
         return value or ""
-
-
-def first_name(full_name: str) -> str:
-    full_name = (full_name or "").strip()
-    if "," in full_name:  # "Gómez, María"
-        return full_name.split(",", 1)[1].strip().split(" ")[0]
-    return full_name.split(" ")[0] if full_name else ""
 
 
 templates.env.filters["md"] = md
@@ -539,8 +533,7 @@ def home(request: Request):
         pendientes = avisos_mod.pendientes_de(db, ids)
 
         porvencer = db.execute(
-            f"""SELECT a.id, a.name, a.fecha_cierre, a.edition_id, c.name AS materia,
-                       {periodo_sql('ed')} AS periodo
+            f"""SELECT a.*, c.name AS materia, {periodo_sql('ed')} AS periodo
                   FROM assignments a
                   JOIN course_editions ed ON ed.id = a.edition_id
                   JOIN courses c ON c.id = ed.course_id
@@ -548,9 +541,10 @@ def home(request: Request):
                        AND ed.active = 1 AND COALESCE(ed.fecha_inicio, '') <= ?
                        AND COALESCE(a.fecha_cierre, '') != '' AND a.fecha_cierre >= ?
                  ORDER BY a.fecha_cierre LIMIT 5""", (*args, hoy, hoy)).fetchall()
-        # Cómo viene cada una, con las mismas cuentas que el aviso por correo.
-        porvencer = [{**dict(a), "avance": " - ".join(avisos_mod.en_numeros(
-            avisos_mod.avance(db, a["id"], a["edition_id"])))} for a in porvencer]
+        # Cómo viene cada una, con las mismas cuentas que la pantalla de entregas y el correo.
+        porvencer = [{**dict(a), "avance": " - ".join(
+            f"{n} {rotulo}" for n, rotulo in avisos_mod.en_numeros(
+                {**dict(a), **avisos_mod.avance(db, a)}))} for a in porvencer]
 
         # Qué cursadas pide algo. Esta lista crece sin techo: en unos años van a ser cien,
         # y una pantalla de inicio que las liste todas deja de responder lo único que vino
@@ -2224,6 +2218,10 @@ def _asentar_nota(sid: int, cfg: dict, firma_sola: bool):
         if firma_sola:
             db.execute("UPDATE submissions SET status = 'aprobada', final_feedback_md = ai_feedback_md,"
                        " reviewed_at = ? WHERE id = ?", (utcnow(), sid))
+            # Sin nadie que la valide, nadie dispara el correo ni la nota al campus: en un
+            # examen con hora de cierre se anotan acá, y salen cuando cierre.
+            if examen_con_cierre(get_assignment(db, sub["assignment_id"])):
+                publicacion.anotar(db, sid, _integrantes(db, sub), nota)
     return nota
 
 
@@ -2317,6 +2315,10 @@ def pregunta(request: Request, sid: int, question: str = Form(...)):
 
 # ---------------------------------------------------------------- staff: entregas
 
+# Con varias cursadas a la vista, cuántas instancias muestran sus tarjetas antes de la lista.
+MAX_TABLEROS = 5
+
+
 @app.get("/admin/entregas", response_class=HTMLResponse)
 def admin_entregas(request: Request, curso: str | None = None, instancia: str | None = None):
     user, resp = _require(request, *STAFF)
@@ -2328,9 +2330,7 @@ def admin_entregas(request: Request, curso: str | None = None, instancia: str | 
         cursos = staff_editions(db, user)
         ids = _scope_ids(db, user)
         # Filtrar por instancia es lo que se quiere desde el panel de inicio: ahí se ve
-        # «entregaron 3 de 29» y lo que sigue es mirar esas tres. La cursada se deduce de
-        # la instancia, así los totales de inscriptos son los suyos y no los de todo el
-        # alcance de quien mira.
+        # «3 con definitiva» y lo que sigue es mirar esas tres.
         asignacion = get_assignment(db, instancia) if instancia is not None else None
         if asignacion is not None:
             curso = asignacion["edition_id"]
@@ -2360,26 +2360,25 @@ def admin_entregas(request: Request, curso: str | None = None, instancia: str | 
             params,
         ).fetchall()
 
-        e_where, e_params = [], []
-        if ids is not None:
-            cond, p = _course_cond("e.edition_id", ids)
-            e_where.append(cond)
-            e_params += p
-        if curso is not None:
-            e_where.append("e.edition_id = ?")
-            e_params.append(curso)
-        e_sql = (" AND " + " AND ".join(e_where)) if e_where else ""
-        stats = {
-            "estudiantes": db.execute(
-                "SELECT COUNT(DISTINCT e.user_id) n FROM enrollments e WHERE 1=1" + e_sql, e_params
-            ).fetchone()["n"],
-            "activos": db.execute(
-                "SELECT COUNT(DISTINCT e.user_id) n FROM enrollments e JOIN users u ON u.id = e.user_id "
-                "WHERE u.active = 1" + e_sql, e_params
-            ).fetchone()["n"],
-            "practicas": sum(1 for r in rows if r["kind"] == "practica" and r["status"] == "ok"),
-            "pendientes": sum(1 for r in rows if r["kind"] == "final" and r["status"] == "pendiente"),
-        }
+        # Las tarjetas van por instancia: «4 de 29 con definitiva» solo quiere decir algo de
+        # una entrega en particular. Con una cursada elegida van todas las suyas; con varias a
+        # la vez, las que todavía reciben entregas o tienen algo por revisar.
+        ahora = ahora_local()
+        una_sola = curso is not None or len(cursos) == 1
+        if not una_sola:
+            where.append("ed.active = 1 AND (COALESCE(a.fecha_cierre, '') = '' OR a.fecha_cierre >= ?"
+                         " OR EXISTS (SELECT 1 FROM submissions p WHERE p.assignment_id = a.id"
+                         " AND p.kind = 'final' AND p.status = 'pendiente'))")
+            params.append(ahora[:10])
+        instancias = avisos_mod.empezadas(db, " AND ".join(where) or "1 = 1", params, ahora[:10])
+        de_mas = 0 if una_sola else max(0, len(instancias) - MAX_TABLEROS)
+        tableros = []
+        for a in instancias[:len(instancias) - de_mas]:
+            t = {**dict(a), **avisos_mod.avance(db, a)}
+            cierre = momento_cierre(a)
+            tableros.append({**t, "numeros": avisos_mod.en_numeros(t), "cuando": (
+                f"{'cerró' if cierre < ahora else 'cierra'} el {fecha_corta(a['fecha_cierre'])}"
+                if cierre else "sin fecha de cierre")})
     # Una fila por persona y no por entrega: con tres preliminares más la definitiva, 29
     # estudiantes dan 116 renglones donde lo único que cambia es la fecha. Arriba queda lo
     # accionable —la definitiva que espera firma, si la hay, y si no la entrega más nueva—
@@ -2404,7 +2403,8 @@ def admin_entregas(request: Request, curso: str | None = None, instancia: str | 
         for g in grupos:
             g["con"] = _con_quien(db, g["destacada"])
         aviso = _consejo(db, user, "entregas")
-    return render(request, "admin_entregas.html", grupos=grupos, stats=stats, cursos=cursos,
+    return render(request, "admin_entregas.html", grupos=grupos, cursos=cursos,
+                  tableros=tableros, de_mas=de_mas, una_sola=una_sola,
                   curso_f=curso, instancia_f=instancia, asignacion=asignacion, aviso=aviso)
 
 
@@ -2448,11 +2448,15 @@ async def admin_final_post(request: Request, sid: int):
         # Lo que entrega uno vale para todo el grupo, y la respuesta también les llega a todos.
         integrantes = _integrantes(db, sub)
         grupal = len(integrantes) > 1
+        de_quien = f"{'el grupo de ' if grupal else ''}{owner['full_name']}"
+        # Se mira una sola vez: si el examen cierra justo ahora, que no salga por los dos lados.
+        diferida = publicacion_diferida(assignment)
         if action == "reabrir":
             db.execute(
                 "UPDATE submissions SET status = 'reabierta', reviewed_by = ?, reviewed_at = ? WHERE id = ?",
                 (user["id"], utcnow(), sid),
             )
+            publicacion.olvidar(db, sid)
         if action == "aprobar":
             if not feedback.strip():
                 return redirect(f"/admin/final/{sid}", err="La devolución no puede quedar vacía.")
@@ -2476,19 +2480,23 @@ async def admin_final_post(request: Request, sid: int):
                 " edit_ratio = ?, reviewed_by = ?, reviewed_at = ? WHERE id = ?",
                 (firmada, nota, ratio, user["id"], utcnow(), sid),
             )
+            publicacion.olvidar(db, sid)
+            if diferida:
+                publicacion.anotar(db, sid, integrantes, nota)
     if action == "aprobar":
-        if publicacion_diferida(assignment):
+        if diferida:
             # Queda validada, pero el estudiante la ve recién al cierre. Mandar ahora el
-            # correo o la nota al campus la publicaría por la ventana de al lado.
+            # correo o la nota al campus la publicaría por la ventana de al lado: quedaron
+            # anotados, y salen solos cuando cierre.
             return redirect("/admin/entregas", msg=(
-                f"Devolución validada para {owner['full_name']}. Se publica al cierre del examen, el "
-                f"{fecha_corta(momento_cierre(assignment))}: hasta entonces no la ve, y el correo y la "
+                f"Devolución validada para {de_quien}. Se publica al cierre del examen, el "
+                f"{fecha_corta(momento_cierre(assignment))}: hasta entonces no se ve, y el correo y la "
                 "nota al campus se mandan después."))
         correo = await en_otro_hilo(_avisar, integrantes, lambda nombre: emailer.devolucion_aprobada(
             nombre, course, assignment, feedback.strip(), nota, grupal=grupal))
         campus = await en_otro_hilo(lti.enviar_nota_al_campus, assignment["id"], integrantes, nota)
-        return redirect("/admin/entregas", correo=correo, msg=(
-            f"Devolución publicada para {'el grupo de ' if grupal else ''}{owner['full_name']}.{campus}"))
+        return redirect("/admin/entregas", correo=correo,
+                        msg=f"Devolución publicada para {de_quien}.{campus}")
     if action == "reabrir":
         correo = await en_otro_hilo(_avisar, integrantes, lambda nombre: emailer.entrega_reabierta(
             nombre, course, assignment, motivo_reabrir, grupal=grupal))
@@ -4132,23 +4140,24 @@ def admin_notas_csv(request: Request, cid: int):
         if not ed or not can_access_edition(db, user, cid):
             return redirect("/admin/cursos")
         filas = db.execute(
-            "SELECT u.login, u.full_name, a.name AS instancia, s.nota, s.status, s.reviewed_at"
+            "SELECT u.id, u.login, u.full_name, a.id AS aid, a.name AS instancia"
             " FROM enrollments e"
             " JOIN users u ON u.id = e.user_id"
             " JOIN assignments a ON a.edition_id = e.edition_id"
-            " LEFT JOIN submissions s ON s.user_id = u.id AND s.assignment_id = a.id"
-            "   AND s.kind = 'final' AND s.status = 'aprobada'"
             " WHERE e.edition_id = ? ORDER BY u.apellido, u.nombre, a.id",
             (cid,),
         ).fetchall()
+        # En un trabajo grupal la nota es de cada integrante, no solo de quien lo subió.
+        finales = [final_activa(db, r["id"], r["aid"]) for r in filas]
     buf = io.StringIO()
     w = csv.writer(buf)
     w.writerow(["dni", "apellido_y_nombre", "materia", "edicion", "instancia", "nota", "corregida_el"])
-    for r in filas:
+    for r, final in zip(filas, finales):
+        firmada = final if final and final["status"] == "aprobada" else None
         w.writerow([
             r["login"], r["full_name"], ed["materia"], ed["etiqueta"], r["instancia"],
-            "" if r["nota"] is None else f"{r['nota']:g}",
-            fecha(r["reviewed_at"]) if r["reviewed_at"] else "",
+            f"{firmada['nota']:g}" if firmada and firmada["nota"] is not None else "",
+            fecha(firmada["reviewed_at"]) if firmada and firmada["reviewed_at"] else "",
         ])
     buf.seek(0)
     nombre = f"notas-{ed['materia'][:30].strip().replace(' ', '-')}-{ed['etiqueta'].replace(' ', '-')}.csv"
@@ -4325,17 +4334,19 @@ async def admin_papel_registrar(
             except OSError:
                 pass
     # Mismo cierre que las entregas que sube el propio estudiantado: se calcula la
-    # calificación, y si la instancia no lleva firma humana la entrega queda firme acá.
+    # calificación, y si la instancia no lleva firma humana la entrega queda firme acá, salvo
+    # que no haya salido la devolución: esa la tiene que mirar alguien.
     # Que la haya cargado el equipo docente cambia quién la subió, no cuánto vale ni por
     # qué circuito pasa.
-    firma_sola = not assignment["requiere_revision"]
+    firma_sola = not assignment["requiere_revision"] and not error
     nota = await en_otro_hilo(_asentar_nota, sid, cfg, firma_sola)
     aviso = f" Ojo: no se pudo generar la propuesta de corrección ({error})" if error else ""
     if firma_sola:
         cuanto = f" Calificación: {_num_nota(nota)}." if nota is not None else ""
+        sale = " El correo y la nota al campus se mandan solos." if examen_con_cierre(assignment) else ""
         return redirect(f"/entrega/{sid}", msg=(
             f"Examen de {alumno['full_name']} registrado y cerrado.{cuanto}"
-            f" Esta instancia no lleva revisión docente.{aviso}"))
+            f" Esta instancia no lleva revisión docente.{sale}"))
     return redirect(f"/admin/final/{sid}",
                     msg=f"Examen de {alumno['full_name']} registrado.{aviso}")
 

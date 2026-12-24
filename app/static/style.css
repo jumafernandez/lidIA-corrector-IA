@@ -388,8 +388,14 @@ tbody tr:hover { background: var(--bg); }
   padding: 12px 18px; min-width: 150px; flex: 1;
 }
 .stat b { font-family: var(--font-title); font-size: 1.5rem; display: block; color: var(--primary); }
+.stat b small { font-size: .85rem; font-weight: 600; color: var(--muted); }
 .stat span { color: var(--muted); font-size: .8rem; }
 .stat-warn b { color: var(--accent); }
+/* De qué entrega son las tarjetas que siguen. */
+h2.de-quien { margin-bottom: 8px; }
+h2.de-quien a { text-decoration: none; }
+h2.de-quien a:hover { text-decoration: underline; }
+h2.de-quien .muted { font-family: var(--font-body); font-weight: 400; margin-left: 6px; }
 
 /* ---------- prosa (markdown) ---------- */
 .prose { font-size: .95rem; }

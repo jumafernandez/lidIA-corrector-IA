@@ -1,6 +1,9 @@
-"""Grupos de TP: un DNI por campo, sumar a alguien más, y qué se dice de cada documento."""
+"""Grupos de TP: cómo se arman, y a quién y cuándo le llega lo que firma el equipo docente."""
+import csv
+import io
 import pathlib
 import sys
+from datetime import datetime, timezone
 from urllib.parse import parse_qs, urlparse
 
 import pytest
@@ -470,3 +473,312 @@ def test_la_nota_individual_al_campus_se_cuenta_como_siempre(lidia, correo, camp
     msg, _aviso = _firmar(_docente(db), final, action="aprobar", feedback="Muy bien.", nota="9")
     assert libro == {"sub-ana": 9.0}
     assert msg == "Devolución publicada para Ana Prueba. Y quedó registrada en el campus (9 de 10)."
+
+
+# ------------------------------------------- las notas de la cursada, para la planilla
+
+def _notas_csv(docente):
+    r = docente.get("/admin/cursos/1/notas.csv")
+    filas = list(csv.DictReader(io.StringIO(r.text)))
+    assert len({f["dni"] for f in filas}) == len(filas) == 6      # una por persona de la cursada
+    return {f["dni"]: (f["nota"], bool(f["corregida_el"])) for f in filas}
+
+
+def test_la_nota_del_grupo_sale_en_la_fila_de_cada_integrante(lidia, correo):
+    _cliente, db, ids, _como = lidia
+    docente = _docente(db)
+    for quien, nota in (("dani", "9"), ("ana", "7.5")):
+        final = _entrega(db, ids[quien], kind="final", status="pendiente")
+        _firmar(docente, final, action="aprobar", feedback="Muy bien.", nota=nota)
+    # Sin firmar o reabierta no hay nota que pasar, aunque haya una propuesta.
+    for quien, status in (("beto", "pendiente"), ("fede", "reabierta")):
+        sid = _entrega(db, ids[quien], kind="final", status=status)
+        with db.get_db() as con:
+            con.execute("UPDATE submissions SET nota = 5 WHERE id = ?", (sid,))
+    notas = _notas_csv(docente)
+    assert notas[GENTE["dani"]] == notas[GENTE["eli"]] == ("9", True)
+    assert notas[GENTE["ana"]] == ("7.5", True)
+    assert notas[GENTE["beto"]] == notas[GENTE["fede"]] == notas[GENTE["yo"]] == ("", False)
+
+
+def test_quien_se_fue_del_grupo_no_se_lleva_la_nota(lidia, correo):
+    _cliente, db, ids, como = lidia
+    _entrega(db, ids["dani"])
+    _salir(como("eli"))
+    docente = _docente(db)
+    final = _entrega(db, ids["dani"], kind="final", status="pendiente")
+    _firmar(docente, final, action="aprobar", feedback="Muy bien.", nota="9")
+    notas = _notas_csv(docente)
+    assert notas[GENTE["dani"]] == ("9", True) and notas[GENTE["eli"]] == ("", False)
+
+
+# ------------------------------------------- lo que se valida antes de que cierre un examen
+
+@pytest.fixture()
+def examen(lidia, correo, monkeypatch):
+    """La instancia es un examen que cierra el 28/12 a las 20, y son las 18:30.
+
+    Devuelve la tarea de cada hora: se le dice qué hora es y contesta a quiénes les escribió.
+    Con `.reloj` se cambia la hora sin correrla.
+    """
+    from app import main, publicacion
+    _cliente, db, _ids, _como = lidia
+    with db.get_db() as con:
+        con.execute("UPDATE assignments SET tipo = 'escrito', fecha_cierre = '2026-12-28T20:00'")
+
+    def reloj(cuando):
+        ahora = datetime.fromisoformat(cuando).replace(tzinfo=db.AR_TZ)
+        en_utc = ahora.astimezone(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
+        monkeypatch.setattr(db, "ahora_local", lambda: cuando)
+        monkeypatch.setattr(main, "ahora_local", lambda: cuando)
+        monkeypatch.setattr(main, "utcnow", lambda: en_utc)
+        return ahora
+
+    def corrida(cuando, **extra):
+        ahora = reloj(cuando)
+        correo.clear()
+        publicacion.correr(ahora=ahora, **extra)
+        return sorted(c.split("@")[0] for c in correo)
+    corrida.reloj = reloj
+    reloj("2026-12-28T18:30")
+    return corrida
+
+
+def _validar(db, uid, **datos):
+    final = _entrega(db, uid, kind="final", status="pendiente")
+    docente = _docente(db)
+    return final, docente, _firmar(docente, final, action="aprobar", feedback="Muy bien.",
+                                   **{"nota": "9", **datos})
+
+
+def _anotado(db):
+    with db.get_db() as con:
+        return con.execute("SELECT COUNT(*) AS n FROM por_publicar").fetchone()["n"]
+
+
+def test_lo_validado_con_el_examen_abierto_sale_al_cierre_y_una_sola_vez(lidia, correo, examen):
+    _cliente, db, ids, _como = lidia
+    final, docente, (msg, aviso) = _validar(db, ids["dani"])
+    assert not correo and not aviso
+    assert "para el grupo de Dani Prueba" in msg and "se mandan después" in msg
+    assert "después del cierre se notifica a dani@" in docente.get(f"/admin/final/{final}").text
+    assert examen("2026-12-28T19:05") == []
+    assert examen("2026-12-28T20:05") == ["dani", "eli"]
+    for quien in ("dani", "eli"):
+        texto = correo[f"{quien}@ejemplo.test"][1]
+        assert f"Hola {quien.title()}:" in texto and "la entrega de tu grupo" in texto
+        assert "Muy bien." in texto and "Nota: 9" in texto
+    assert examen("2026-12-28T20:50") == [] and _anotado(db) == 0
+
+
+def test_lo_validado_despues_del_cierre_sale_en_el_momento(lidia, correo, examen):
+    _cliente, db, ids, _como = lidia
+    examen.reloj("2026-12-28T20:01")
+    _validar(db, ids["ana"])
+    assert list(correo) == ["ana@ejemplo.test"]
+    assert examen("2026-12-28T20:05") == []
+
+
+def test_de_madrugada_no_sale_y_a_la_manana_si(lidia, examen):
+    _cliente, db, ids, _como = lidia
+    with db.get_db() as con:
+        con.execute("UPDATE assignments SET fecha_cierre = '2026-12-28T23:59'")
+    _validar(db, ids["ana"])
+    assert examen("2026-12-29T00:05") == [] and examen("2026-12-29T06:30") == []
+    assert examen("2026-12-29T07:03") == ["ana"]
+
+
+def test_si_se_corre_el_cierre_se_espera_al_nuevo(lidia, examen):
+    _cliente, db, ids, _como = lidia
+    _validar(db, ids["ana"])
+    with db.get_db() as con:
+        con.execute("UPDATE assignments SET fecha_cierre = '2026-12-30T20:00'")
+    assert examen("2026-12-28T20:05") == []
+    assert examen("2026-12-30T20:05") == ["ana"]
+
+
+def test_si_se_reabre_antes_del_cierre_no_sale_la_devolucion(lidia, correo, examen):
+    _cliente, db, ids, _como = lidia
+    final, docente, _avisos = _validar(db, ids["ana"])
+    _firmar(docente, final, action="reabrir", motivo="Falta una hoja.")
+    assert "Reabrimos" in correo["ana@ejemplo.test"][0]
+    assert examen("2026-12-28T20:05") == [] and _anotado(db) == 0
+
+
+def test_lo_que_falla_se_reintenta_solo_y_no_para_siempre(lidia, correo, examen, monkeypatch):
+    from app import emailer, publicacion
+    _cliente, db, ids, _como = lidia
+    _validar(db, ids["dani"], nota="")
+    anda, intentos = emailer.enviar, []
+
+    def rebota_eli(para, mensaje):
+        if para == "eli@ejemplo.test":
+            intentos.append(para)
+            return False, "No se pudo enviar el correo: rebotó"
+        return anda(para, mensaje)
+    monkeypatch.setattr(emailer, "enviar", rebota_eli)
+    assert examen("2026-12-28T20:05") == ["dani"]
+    assert examen("2026-12-29T07:05") == []
+    monkeypatch.setattr(emailer, "enviar", anda)
+    assert examen("2026-12-29T08:05") == ["eli"] and _anotado(db) == 0
+
+    intentos.clear()
+    with db.get_db() as con:
+        con.execute("INSERT INTO por_publicar SELECT id, ?, 'correo', 0 FROM submissions", (ids["eli"],))
+    monkeypatch.setattr(emailer, "enviar", rebota_eli)
+    for _ in range(publicacion.INTENTOS + 3):
+        examen("2026-12-29T09:05")
+    assert len(intentos) == publicacion.INTENTOS and _anotado(db) == 0
+
+
+def test_un_error_inesperado_con_una_persona_no_frena_a_las_que_siguen(lidia, correo, campus, examen,
+                                                                       monkeypatch):
+    from app import emailer, lti_storage
+    _cliente, db, ids, _como = lidia
+    libro, entro = campus
+    entro("dani", "eli")
+    _validar(db, ids["dani"])
+    anda, vinculo = emailer.enviar, lti_storage.servicios_de_instancia
+
+    def revienta_dani(para, mensaje):
+        if para == "dani@ejemplo.test":
+            raise RuntimeError("algo que nadie previó")
+        return anda(para, mensaje)
+
+    def base_ocupada(_assignment_id):
+        raise RuntimeError("database is locked")
+    monkeypatch.setattr(emailer, "enviar", revienta_dani)
+    monkeypatch.setattr(lti_storage, "servicios_de_instancia", base_ocupada)
+    assert examen("2026-12-28T20:05") == ["eli"] and libro == {}
+    monkeypatch.setattr(emailer, "enviar", anda)
+    monkeypatch.setattr(lti_storage, "servicios_de_instancia", vinculo)
+    assert examen("2026-12-29T07:05") == ["dani"]
+    assert libro == {"sub-dani": 9.0, "sub-eli": 9.0} and _anotado(db) == 0
+
+
+def test_lo_viejo_no_sale(lidia, examen):
+    """Una tarea que se prende tarde no manda de golpe lo de los exámenes que ya pasaron."""
+    _cliente, db, ids, _como = lidia
+    _entrega(db, ids["beto"], kind="final", status="aprobada")      # de antes de que se anotara
+    _validar(db, ids["ana"])
+    assert examen("2027-01-10T10:00") == [] and _anotado(db) == 0
+
+
+def test_el_ensayo_no_manda_ni_borra(lidia, examen):
+    _cliente, db, ids, _como = lidia
+    _validar(db, ids["ana"])
+    assert examen("2026-12-28T20:05", dry_run=True) == [] and _anotado(db) == 2
+    assert examen("2026-12-28T20:05", solo=GENTE["beto"]) == []
+    assert examen("2026-12-28T23:05", forzar=True) == []            # sin --solo no saltea la hora
+    assert examen("2026-12-28T23:05", forzar=True, solo=GENTE["ana"]) == ["ana"]
+
+
+def test_la_nota_del_examen_va_al_campus_al_cierre(lidia, correo, campus, examen, monkeypatch):
+    """Y si el campus no contesta, se reintenta sin repetirle el correo a nadie."""
+    from app import lti_servicios
+    _cliente, db, ids, _como = lidia
+    libro, entro = campus
+    entro("dani", "eli")
+    _validar(db, ids["dani"])
+    assert libro == {}
+    anda = lti_servicios.enviar_nota
+
+    def caido(*_):
+        raise lti_servicios.ErrorServicio("no contesta")
+    monkeypatch.setattr(lti_servicios, "enviar_nota", caido)
+    assert examen("2026-12-28T20:05") == ["dani", "eli"] and libro == {}
+    monkeypatch.setattr(lti_servicios, "enviar_nota", anda)
+    assert examen("2026-12-29T07:05") == [] and libro == {"sub-dani": 9.0, "sub-eli": 9.0}
+    assert _anotado(db) == 0
+
+
+# ------------------------------------------- los exámenes que no llevan revisión docente
+
+@pytest.fixture()
+def se_firma_solo(lidia, examen, monkeypatch):
+    """El mismo examen, sin revisión docente. Corrige alguien de mentira: no se llama a ningún modelo."""
+    from app import main
+    _cliente, db, _ids, _como = lidia
+    with db.get_db() as con:
+        con.execute("UPDATE assignments SET requiere_revision = 0, max_practicas = 0,"
+                    " modalidad = 'ambos', en_plataforma = 1")
+        con.execute("INSERT INTO assignment_items (assignment_id, orden, enunciado)"
+                    " VALUES (1, 1, 'Explicá qué es una red.')")
+    monkeypatch.setattr(main, "ventana_entrega", lambda _a: (True, ""))
+    monkeypatch.setattr(main, "revisar_integridad", lambda _t: "")
+    monkeypatch.setattr(main, "generate_feedback", lambda *_: ("Bien explicado.", "de mentira", {}))
+    monkeypatch.setattr(main, "_calificar", lambda _cfg, _sub: (8.0, None))
+    return examen
+
+
+def _entregar(cliente):
+    return _destino(cliente.post("/entregar", data={"kind": "final", "assignment_id": 1,
+                                                    "texto": "Una respuesta con algo de largo. " * 10}))
+
+
+def _cargar_papel(db, uid):
+    return _destino(_docente(db).post("/admin/instancias/1/papel/registrar", data={
+        "alumno_id": uid, "texto": "Lo que decía la hoja que escribió."}))
+
+
+def test_el_que_se_firma_solo_tambien_sale_al_cierre(lidia, correo, campus, se_firma_solo):
+    _cliente, db, ids, como = lidia
+    libro, entro = campus
+    entro("ana", "dani", "eli")
+    assert "se publican al cierre" in _entregar(como("ana"))[0]
+    _entregar(como("dani"))
+    assert not correo and se_firma_solo("2026-12-28T19:05") == [] and libro == {}
+    assert se_firma_solo("2026-12-28T20:05") == ["ana", "dani", "eli"]
+    assert libro == {"sub-ana": 8.0, "sub-dani": 8.0, "sub-eli": 8.0}
+    texto = correo["ana@ejemplo.test"][1]
+    assert "Hola Ana: ya está la devolución de tu entrega" in texto and "Nota: 8" in texto
+    assert "la entrega de tu grupo" in correo["eli@ejemplo.test"][1]
+    # Nadie del equipo docente la miró: el correo no puede decir que sí.
+    assert not any("revisó" in m[1] or "revisó" in m[2] for m in correo.values())
+    assert se_firma_solo("2026-12-28T20:50") == [] and _anotado(db) == 0
+
+
+def test_el_que_se_cierra_por_tiempo_tambien_sale(lidia, se_firma_solo):
+    """Quien llega a la hora con el examen a medio escribir: se entrega solo, ya cerrado."""
+    from app import examen as pantalla
+    _cliente, db, ids, como = lidia
+    with db.get_db() as con:
+        pantalla.abrir(con, ids["beto"], 1)
+        pantalla.guardar(con, ids["beto"], 1, {1: "Una red es"})
+    se_firma_solo.reloj("2026-12-28T20:03")
+    assert "al vencer el tiempo" in _destino(como("beto").post("/examen/1/entregar"))[0]
+    assert se_firma_solo("2026-12-28T20:05") == ["beto"]
+
+
+def test_el_de_papel_cargado_semanas_despues_tambien_sale(lidia, se_firma_solo):
+    """Los días en que deja de salir se cuentan desde que quedó firme, no solo desde el cierre."""
+    _cliente, db, ids, _como = lidia
+    se_firma_solo.reloj("2027-01-20T12:00")
+    assert "se mandan solos" in _cargar_papel(db, ids["fede"])[0]
+    assert se_firma_solo("2027-01-20T12:05") == ["fede"]
+
+
+def test_sin_devolucion_queda_para_el_equipo_docente(lidia, se_firma_solo, monkeypatch):
+    """Si no se pudo corregir no se firma sola, por ningún camino: saldría un correo vacío."""
+    from app import main
+
+    def caido(*_):
+        raise main.LLMError("no contesta")
+    monkeypatch.setattr(main, "generate_feedback", caido)
+    _cliente, db, ids, como = lidia
+    _entregar(como("ana"))
+    assert "no se pudo generar la propuesta" in _cargar_papel(db, ids["fede"])[0]
+    with db.get_db() as con:
+        estados = {r["user_id"]: r["status"] for r in con.execute("SELECT user_id, status FROM submissions")}
+    assert estados == {ids["ana"]: "pendiente", ids["fede"]: "pendiente"}
+    assert _anotado(db) == 0 and se_firma_solo("2026-12-28T20:05") == []
+
+
+@pytest.mark.parametrize("ajuste", ["fecha_cierre = ''", "tipo = 'abierto'", "requiere_revision = 1"])
+def test_fuera_de_ese_caso_nada_cambia(lidia, correo, se_firma_solo, ajuste):
+    """Sin fecha de cierre o en un trabajo se ve al entregar; con revisión, la manda el docente."""
+    _cliente, db, ids, como = lidia
+    with db.get_db() as con:
+        con.execute(f"UPDATE assignments SET {ajuste}")
+    assert _entregar(como("ana"))[1] == ""
+    assert _anotado(db) == 0 and se_firma_solo("2026-12-28T20:05") == []

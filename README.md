@@ -97,7 +97,7 @@ location /entregas/ {
 
 ## La tarea periódica
 
-Los avisos al equipo docente, los recordatorios de vencimiento al estudiantado y el cierre automático de cursadas no viven en la aplicación web: los dispara un comando que conviene correr **una vez por hora**.
+Los avisos al equipo docente, los recordatorios de vencimiento al estudiantado, las devoluciones de examen que esperan al cierre y el cierre automático de cursadas no viven en la aplicación web: los dispara un comando que conviene correr **una vez por hora**.
 
 ```bash
 python -m app.avisos              # cierra lo que corresponda y manda los avisos que toquen
@@ -142,14 +142,15 @@ Se instala con `systemctl enable --now lidia-avisos.timer`. `Persistent=true` re
 * **Docentes** — ABM de la coordinación: usuario, contraseña generada, cursos a cargo.
 * **Estudiantes** — alta individual, CSV o pegado masivo; ficha con correo, inscripciones y el **perfil de corrección**: orientación de la devolución para esa persona (más técnica, más pedagógica…). Ajusta tono y foco; el estándar de exigencia es el mismo para todo el grupo.
 * **Configuración** — lo global: aviso para deshabilitados y si se envía el nombre de pila al modelo.
-* **El inicio** — no es un listado más: muestra la cola de devoluciones que esperan firma, los plazos próximos (cuántos entregaron, cuántos están en curso y cuántos no empezaron) y solo las cursadas que piden algo (tienen trabajo sin firmar, un plazo abierto que no venció, o están transcurriendo). Las demás se cuentan en una línea y se ven en Cursos, que tiene filtro por año. Con los años las cursadas se acumulan, y una pantalla que las liste todas deja de responder la única pregunta que vino a responder.
+* **El inicio** — no es un listado más: muestra la cola de devoluciones que esperan firma, los plazos próximos (cuántas personas van por una versión preliminar, cuántas presentaron la definitiva y cuántas no entregaron nada) y solo las cursadas que piden algo (tienen trabajo sin firmar, un plazo abierto que no venció, o están transcurriendo). Las demás se cuentan en una línea y se ven en Cursos, que tiene filtro por año. Con los años las cursadas se acumulan, y una pantalla que las liste todas deja de responder la única pregunta que vino a responder.
+* **Entregas** — arriba, por cada instancia, cuántas personas hay en cada situación sobre el total de habilitadas: solo con preliminar, con definitiva, sin entregar y con reentrega pendiente. Cada persona cuenta una sola vez, así que las cuatro suman el total, y en un trabajo grupal cuentan todos los integrantes. Aparte, en rojo, las definitivas por revisar, contadas por entrega. Con una cursada elegida se ven todas sus instancias; con «Todos los cursos», las que siguen abiertas o tienen algo por revisar. Son los mismos números del inicio y del correo al equipo docente.
 * **Cierre automático de cursadas** — una cursada se cierra sola cuando venció lo último que tenía fecha (el plazo más tardío de sus instancias o el fin de la cursada), pasaron **7 días** de eso, y no quedó ninguna devolución sin firmar. Sin ninguna de esas dos fechas no se cierra nunca: el sistema no tiene con qué decidir. El margen existe porque las entregas tardías acordadas por fuera llegan justo en esa ventana. Cerrada, la cursada pasa a solo lectura: el estudiantado sigue viendo sus entregas y devoluciones pero no presenta nada nuevo. El cierre actúa **una sola vez por cursada**: si se reabre desde su ficha, no se vuelve a cerrar sola.
 
 ## Correo
 
 LidIA manda tres cosas distintas, y las tres dependen de que haya SMTP configurado (ver `.env.example`):
 
-* **La devolución definitiva al estudiante**, cuando el equipo docente la aprueba.
+* **La devolución definitiva al estudiante**, cuando el equipo docente la aprueba; si la entrega es grupal, a cada integrante. En un examen con hora de cierre que se valida antes de que cierre, el correo y la nota al campus esperan: salen con la primera corrida de la tarea periódica después del cierre, entre las 7 y las 21. Lo mismo los exámenes con hora de cierre que no llevan revisión docente.
 * **Los recordatorios de un vencimiento al estudiante** que todavía no presentó la definitiva. Funcionan como las notificaciones de un calendario: el equipo docente agrega en cada instancia los que quiera («1 semana antes», «3 días antes», «1 día antes») o ninguno, y cada uno sale una sola vez, a las 7 de la mañana de su día. El que se agrega cuando su día ya pasó no sale; el que no pudo salir porque el servidor estaba caído sale la primera mañana en que vuelve a andar. Cada estudiante puede apagar los suyos en «Tu cuenta». Las instancias nuevas traen uno, tres días antes; las que ya existían al actualizar no traen ninguno hasta que alguien lo agregue.
 * **El estado de las cursadas al equipo docente**, con la frecuencia que cada persona elige en «Tu cuenta»:
 
@@ -160,7 +161,7 @@ LidIA manda tres cosas distintas, y las tres dependen de que haya SMTP configura
 | Un resumen por día | Al cierre del día, a partir de las 20. |
 | Un resumen por semana | Al cierre del día, una vez por semana. |
 
-Las tres que escriben **se callan cuando no hay nada que contar**: son topes, no citas. El correo es un tablero —cuántas devoluciones esperan firma, cuántas instancias siguen recibiendo entregas, y qué apremia, con los mismos tres números del inicio—, no la lista de entregas: el detalle está en la aplicación, que es donde además se puede hacer algo con él. Las cursadas que se cerraron solas desde el último aviso se cuentan ahí mismo; si es lo único que pasó, el correo sale igual.
+Las tres que escriben **se callan cuando no hay nada que contar**: son topes, no citas. El correo es un tablero —cuántas definitivas hay por revisar y, por cada instancia que sigue abierta, cuándo cierra y los mismos números que las tarjetas de «Entregas»—, no la lista de entregas: el detalle está en la aplicación, que es donde además se puede hacer algo con él. Las cursadas que se cerraron solas desde el último aviso se cuentan ahí mismo; si es lo único que pasó, el correo sale igual.
 
 Cada docente ve únicamente sus cursadas; la coordinación, todas. La opción arranca en «No me escribas» a propósito: un sistema que empieza a mandar correo el día que se actualiza no es una mejora, es una sorpresa.
 

@@ -740,7 +740,7 @@ def _nombre_del_campus(m: dict) -> tuple[str, str]:
 
 # ------------------------------------------------------------------ la nota de vuelta
 
-def _mandar_nota(servicio, user_id: int, nota) -> tuple:
+def mandar_nota(servicio, user_id: int, nota) -> tuple:
     """La nota de una persona al libro del campus. Devuelve (cómo quedó, detalle); nunca lanza."""
     from . import lti_servicios
     try:
@@ -790,7 +790,7 @@ def enviar_nota_al_campus(assignment_id: int, personas, nota) -> str:
     from .main import _enumerar
     como_quedo = {}
     for p in personas:
-        como_quedo.setdefault(_mandar_nota(servicio, p["id"], nota), []).append(p["full_name"])
+        como_quedo.setdefault(mandar_nota(servicio, p["id"], nota), []).append(p["full_name"])
     aviso = ""
     for (estado, detalle), quienes in como_quedo.items():
         # En una entrega individual no hace falta decir de quién es: ya lo dice el aviso.

@@ -25,12 +25,21 @@
 {% elif curso_f %}
 <p class="muted small"><a href="{{ base }}/admin/cursos/{{ curso_f }}">Configurar la cursada</a></p>
 {% endif %}
+{% for t in tableros %}
+{% if not asignacion %}
+<h2 class="de-quien"><a href="{{ base }}/admin/entregas?instancia={{ t.id }}">{{ t.name }}</a>
+  <span class="muted small">{{ t.materia ~ ' ' ~ t.periodo ~ ' - ' if not una_sola }}{{ t.cuando }}</span></h2>
+{% endif %}
 <div class="stats">
-  <div class="stat"><b>{{ stats.activos }}</b><span>estudiantes habilitados</span></div>
-  <div class="stat"><b>{{ stats.estudiantes - stats.activos }}</b><span>deshabilitados</span></div>
-  <div class="stat"><b>{{ stats.practicas }}</b><span>entregas preliminares</span></div>
-  <div class="stat {{ 'stat-warn' if stats.pendientes }}"><b>{{ stats.pendientes }}</b><span>definitivas por revisar</span></div>
+  {% for n, rotulo in t.numeros %}
+  <div class="stat"><b>{{ n }}<small> de {{ t.total }}</small></b><span>{{ rotulo }}</span></div>
+  {% endfor %}
+  <div class="stat {{ 'stat-warn' if t.por_revisar }}"><b>{{ t.por_revisar }}</b><span>definitiva{{ 's' if t.por_revisar != 1 }} por revisar</span></div>
 </div>
+{% endfor %}
+{% if de_mas %}
+<p class="muted small">Hay {{ de_mas }} instancia{{ 's' if de_mas != 1 }} más con entregas: elegí una cursada para ver sus números.</p>
+{% endif %}
 
 <section class="card">
   <table>
