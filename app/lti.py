@@ -740,8 +740,43 @@ def _nombre_del_campus(m: dict) -> tuple[str, str]:
 
 # ------------------------------------------------------------------ la nota de vuelta
 
-def enviar_nota_al_campus(assignment_id: int, user_id: int, nota) -> str:
+def _mandar_nota(servicio, user_id: int, nota) -> tuple:
+    """La nota de una persona al libro del campus. Devuelve (cómo quedó, detalle); nunca lanza."""
+    from . import lti_servicios
+    try:
+        with get_db() as db:
+            ident = db.execute(
+                "SELECT sub FROM lti_identidades WHERE user_id = ? AND iss = ?"
+                " AND client_id = ? AND deployment_id = ?",
+                (user_id, servicio["iss"], servicio["client_id"], servicio["deployment_id"]),
+            ).fetchone()
+        if not ident:
+            return "sin_identidad", ""
+
+        lti_servicios.enviar_nota(
+            servicio["iss"], servicio["lineitem_url"], ident["sub"], float(nota), 10,
+            "Corregido en LidIA.")
+
+        # No alcanza con que el campus haya contestado 200: si la actividad allá no tiene
+        # calificación numérica, la acepta y la descarta. Se comprueba leyéndola de vuelta.
+        quedo, _ = lti_servicios.quedo_registrada(
+            servicio["iss"], servicio["lineitem_url"], ident["sub"])
+        if quedo is None:
+            return "sin_confirmar", ""
+        return ("registrada" if quedo else "sin_numero"), ""
+    except lti_servicios.ErrorServicio as exc:
+        log.warning("no se pudo enviar la nota al campus: %s", exc)
+        return "error", f": {exc}"
+    except Exception:  # noqa: BLE001
+        log.exception("error inesperado enviando la nota al campus")
+        return "error", ""
+
+
+def enviar_nota_al_campus(assignment_id: int, personas, nota) -> str:
     """Manda al libro del campus la nota que se acaba de firmar.
+
+    En un TP grupal la nota es de cada integrante y va una por persona: el campus no sabe
+    de los grupos de acá.
 
     Devuelve un texto para agregar al aviso de pantalla, o cadena vacía si no aplica.
     Nunca lanza: que falle el campus no puede impedir que se firme una corrección.
@@ -752,38 +787,25 @@ def enviar_nota_al_campus(assignment_id: int, user_id: int, nota) -> str:
     if not servicio:
         return ""     # esta instancia no llegó desde ningún campus
 
-    from . import lti_servicios
-    try:
-        with get_db() as db:
-            ident = db.execute(
-                "SELECT sub FROM lti_identidades WHERE user_id = ? AND iss = ?"
-                " AND client_id = ? AND deployment_id = ?",
-                (user_id, servicio["iss"], servicio["client_id"], servicio["deployment_id"]),
-            ).fetchone()
-        if not ident:
-            return " (al campus no se mandó: esta persona nunca entró desde ahí)"
-
-        lti_servicios.enviar_nota(
-            servicio["iss"], servicio["lineitem_url"], ident["sub"], float(nota), 10,
-            "Corregido en LidIA.")
-
-        # No alcanza con que el campus haya contestado 200: si la actividad allá no tiene
-        # calificación numérica, la acepta y la descarta. Se comprueba leyéndola de vuelta.
-        quedo, _ = lti_servicios.quedo_registrada(
-            servicio["iss"], servicio["lineitem_url"], ident["sub"])
-        if quedo is False:
-            return (" ⚠ El campus aceptó la nota pero no la registró: esa actividad está"
-                    " configurada sin calificación numérica. Corregilo en Moodle, en los"
-                    " ajustes de la actividad, y volvé a firmar.")
-        if quedo is None:
-            return f" Se mandó al campus ({nota:g} de 10), pero no se pudo confirmar allá."
-        return f" Y quedó registrada en el campus ({nota:g} de 10)."
-    except lti_servicios.ErrorServicio as exc:
-        log.warning("no se pudo enviar la nota al campus: %s", exc)
-        return f" (no se pudo registrar en el campus: {exc})"
-    except Exception as exc:  # noqa: BLE001
-        log.exception("error inesperado enviando la nota al campus")
-        return " (no se pudo registrar en el campus)"
+    from .main import _enumerar
+    como_quedo = {}
+    for p in personas:
+        como_quedo.setdefault(_mandar_nota(servicio, p["id"], nota), []).append(p["full_name"])
+    aviso = ""
+    for (estado, detalle), quienes in como_quedo.items():
+        # En una entrega individual no hace falta decir de quién es: ya lo dice el aviso.
+        para = f" para {_enumerar(quienes)}" if len(personas) > 1 else ""
+        nunca = "esta persona nunca entró" if len(quienes) == 1 else "nunca entraron"
+        aviso += {
+            "registrada": f" Y quedó registrada en el campus{para} ({nota:g} de 10).",
+            "sin_confirmar": f" Se mandó al campus{para} ({nota:g} de 10), pero no se pudo confirmar allá.",
+            "sin_numero": (" ⚠ El campus aceptó la nota pero no la registró: esa actividad está"
+                           " configurada sin calificación numérica. Corregilo en Moodle, en los"
+                           " ajustes de la actividad, y volvé a firmar."),
+            "sin_identidad": f" (al campus no se mandó{para}: {nunca} desde ahí)",
+            "error": f" (no se pudo registrar en el campus{para}{detalle})",
+        }[estado]
+    return aviso
 
 
 # ------------------------------------------------------------------ cotejo de notas
@@ -806,11 +828,16 @@ def _comparar_notas(assignment_id: int):
     filas = []
     vistos = set()
     with get_db() as db:
+        # La nota de una entrega grupal es de cada integrante: una fila por persona, no por
+        # entrega. Si no, los que no la subieron figurarían como calificados a mano allá.
         firmadas = db.execute(
-            "SELECT s.user_id, s.nota, s.reviewed_at, u.full_name, u.login, i.sub"
+            "SELECT u.id AS user_id, s.nota, s.reviewed_at, u.full_name, u.login, i.sub"
             "  FROM submissions s"
-            "  JOIN users u ON u.id = s.user_id"
-            "  LEFT JOIN lti_identidades i ON i.user_id = s.user_id AND i.iss = ?"
+            "  LEFT JOIN grupo_miembros quien ON quien.user_id = s.user_id"
+            "       AND quien.assignment_id = s.assignment_id"
+            "  LEFT JOIN grupo_miembros cada ON cada.grupo_id = quien.grupo_id"
+            "  JOIN users u ON u.id = COALESCE(cada.user_id, s.user_id)"
+            "  LEFT JOIN lti_identidades i ON i.user_id = u.id AND i.iss = ?"
             "       AND i.client_id = ? AND i.deployment_id = ?"
             " WHERE s.assignment_id = ? AND s.kind = 'final' AND s.status = 'aprobada'"
             "   AND s.nota IS NOT NULL ORDER BY u.apellido, u.nombre",

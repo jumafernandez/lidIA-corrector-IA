@@ -241,3 +241,232 @@ def test_la_pantalla_ofrece_salir_salvo_con_la_definitiva(lidia):
     _entrega(db, ids["ana"], kind="final", status="pendiente")
     r = cliente.get("/panel/instancia/1")
     assert "Salir del grupo" not in r.text and "no cambia más" in r.text
+
+
+# ------------------------------------------------- lo que ve el equipo docente
+
+def _docente(db):
+    """Alguien de coordinación: ve todas las cursadas."""
+    from fastapi.testclient import TestClient
+    from app import auth, main
+    with db.get_db() as con:
+        uid = con.execute("INSERT INTO users (login, password_hash, full_name, role, active, created_at)"
+                          " VALUES ('docente', '!', 'Docente Prueba', 'admin', 1, '')").lastrowid
+    return TestClient(app=main.app, cookies={auth.COOKIE_NAME: auth.create_session(uid)},
+                      follow_redirects=False)
+
+
+GRUPAL = 'pill-mini">Grupal</span>'
+INDIVIDUAL = 'pill-mini">Individual</span>'
+
+
+def test_el_docente_ve_con_quien_es_la_entrega_grupal(lidia):
+    _cliente, db, ids, _como = lidia
+    practica = _entrega(db, ids["dani"])
+    final = _entrega(db, ids["dani"], kind="final", status="pendiente")
+    docente = _docente(db)
+    lista = docente.get("/admin/entregas").text
+    assert GRUPAL in lista and "con Eli Prueba" in lista
+    revision = docente.get(f"/admin/final/{final}").text
+    assert GRUPAL in revision and "vale también para Eli Prueba" in revision
+    assert f"{GRUPAL} con Eli Prueba" in docente.get(f"/entrega/{practica}").text
+
+
+def test_la_entrega_de_quien_va_solo_dice_individual(lidia):
+    _cliente, db, ids, _como = lidia
+    _entrega(db, ids["ana"])
+    lista = _docente(db).get("/admin/entregas").text
+    assert INDIVIDUAL in lista and GRUPAL not in lista
+
+
+def test_sin_grupos_en_la_instancia_no_se_marca_nada(lidia):
+    """Si la instancia es individual para todos, la marca no dice nada nuevo: no se pone."""
+    _cliente, db, ids, _como = lidia
+    with db.get_db() as con:
+        con.execute("UPDATE assignments SET max_integrantes = 1 WHERE id = 1")
+        con.execute("DELETE FROM grupo_miembros")
+        con.execute("DELETE FROM grupos")
+    sid = _entrega(db, ids["ana"])
+    docente = _docente(db)
+    for pagina in (docente.get("/admin/entregas").text, docente.get(f"/entrega/{sid}").text):
+        assert INDIVIDUAL not in pagina and GRUPAL not in pagina
+
+
+def test_quien_se_fue_del_grupo_ya_no_figura_en_la_entrega(lidia):
+    """Cuenta el grupo de hoy: si Eli se va, lo que subió Dani queda como de Dani solo."""
+    _cliente, db, ids, como = lidia
+    _entrega(db, ids["dani"])
+    _salir(como("eli"))
+    lista = _docente(db).get("/admin/entregas").text
+    assert INDIVIDUAL in lista and "Eli Prueba" not in lista
+
+
+# ------------------------------------------- a quién le llega lo que firma el docente
+
+@pytest.fixture()
+def correo(lidia, monkeypatch):
+    """Un correo de mentira: anota lo que habría salido, y a quién. Sin campus vinculado."""
+    from app import emailer, lti
+    monkeypatch.setattr(lti, "habilitado", lambda: False)
+    salieron = {}
+
+    def enviar(para, mensaje):
+        if not para:
+            return False, "No se envió ningún correo: no hay dirección cargada."
+        assert para not in salieron, f"dos correos a {para}"
+        salieron[para] = mensaje
+        return True, f"Se envió un correo a {para}."
+    monkeypatch.setattr(emailer, "enviar", enviar)
+    _cliente, db, ids, _como = lidia
+    with db.get_db() as con:
+        for quien, uid in ids.items():
+            con.execute("UPDATE users SET email = ? WHERE id = ?", (f"{quien}@ejemplo.test", uid))
+    return salieron
+
+
+@pytest.fixture()
+def campus(lidia, correo, monkeypatch):
+    """Un campus de mentira con la instancia vinculada: el libro de notas es un diccionario."""
+    from app import lti, lti_servicios, lti_storage
+    _cliente, db, ids, _como = lidia
+    lti_storage.init_lti_db()
+    libro = {}
+    monkeypatch.setattr(lti, "habilitado", lambda: True)
+    monkeypatch.setattr(lti_servicios, "enviar_nota",
+                        lambda iss, url, sub, nota, *resto: libro.update({sub: nota}))
+    monkeypatch.setattr(lti_servicios, "quedo_registrada",
+                        lambda iss, url, sub: (sub in libro, libro.get(sub)))
+    monkeypatch.setattr(lti_servicios, "resultados",
+                        lambda iss, url: {sub: {"nota": nota} for sub, nota in libro.items()})
+    with db.get_db() as con:
+        con.execute("INSERT INTO lti_servicios (iss, client_id, deployment_id, context_id,"
+                    " assignment_id, lineitem_url, visto_at) VALUES ('c', '1', '1', 'x', 1, 'https://c/li', '')")
+
+    def entro(*quienes):
+        with db.get_db() as con:
+            for quien in quienes:
+                con.execute("INSERT INTO lti_identidades (iss, client_id, deployment_id, sub, user_id,"
+                            " created_at, visto_at) VALUES ('c', '1', '1', ?, ?, '', '')",
+                            (f"sub-{quien}", ids[quien]))
+    return libro, entro
+
+
+def _firmar(docente, sid, **datos):
+    """Lo que hace el botón de la pantalla de revisión. Devuelve los avisos que ve el docente."""
+    r = docente.post(f"/admin/final/{sid}", data=datos)
+    assert r.status_code == 303, r.text
+    q = parse_qs(urlparse(r.headers["location"]).query)
+    return q.get("msg", [""])[0], q.get("correo", [""])[0]
+
+
+def test_la_devolucion_del_grupo_les_llega_a_todos(lidia, correo):
+    _cliente, db, ids, _como = lidia
+    final = _entrega(db, ids["dani"], kind="final", status="pendiente")
+    msg, aviso = _firmar(_docente(db), final, action="aprobar", feedback="Muy bien.", nota="9")
+    assert sorted(correo) == ["dani@ejemplo.test", "eli@ejemplo.test"]
+    for quien in ("dani", "eli"):
+        _asunto, texto, html = correo[f"{quien}@ejemplo.test"]
+        for cuerpo in (texto, html):
+            assert f"Hola {quien.title()}:" in cuerpo and "la entrega de tu grupo" in cuerpo
+            assert "Muy bien." in cuerpo and "Nota: 9" in cuerpo
+    assert msg == "Devolución publicada para el grupo de Dani Prueba."
+    assert aviso == "Se envió un correo a dani@ejemplo.test y eli@ejemplo.test."
+
+
+def test_la_devolucion_individual_le_llega_a_una_sola_persona(lidia, correo):
+    _cliente, db, ids, _como = lidia
+    final = _entrega(db, ids["ana"], kind="final", status="pendiente")
+    msg, aviso = _firmar(_docente(db), final, action="aprobar", feedback="Muy bien.", nota="9")
+    assert list(correo) == ["ana@ejemplo.test"]
+    texto = correo["ana@ejemplo.test"][1]
+    assert "la devolución de tu entrega de «Trabajo final»." in texto and "grupo" not in texto
+    assert msg == "Devolución publicada para Ana Prueba."
+    assert aviso == "Se envió un correo a ana@ejemplo.test."
+
+
+def test_reabrir_les_avisa_a_todos_con_el_motivo(lidia, correo):
+    _cliente, db, ids, _como = lidia
+    final = _entrega(db, ids["eli"], kind="final", status="pendiente")
+    msg, _aviso = _firmar(_docente(db), final, action="reabrir", motivo="Falta el código.")
+    assert sorted(correo) == ["dani@ejemplo.test", "eli@ejemplo.test"]
+    for asunto, texto, _html in correo.values():
+        assert "Reabrimos la entrega de tu grupo" in asunto
+        assert "Pueden corregirla" in texto and "Falta el código." in texto
+    assert msg == "Entrega del grupo de Eli Prueba reabierta: pueden volver a entregar."
+
+
+def test_si_a_uno_le_falta_la_direccion_los_demas_reciben_igual(lidia, correo):
+    _cliente, db, ids, _como = lidia
+    with db.get_db() as con:
+        con.execute("UPDATE users SET email = '' WHERE id = ?", (ids["dani"],))
+    final = _entrega(db, ids["dani"], kind="final", status="pendiente")
+    _msg, aviso = _firmar(_docente(db), final, action="aprobar", feedback="Muy bien.")
+    assert list(correo) == ["eli@ejemplo.test"]
+    assert aviso == ("Se envió un correo a eli@ejemplo.test. "
+                     "Sin correo para Dani Prueba: no hay dirección cargada.")
+
+
+def test_si_falla_para_todos_se_dice_una_sola_vez(lidia, correo):
+    _cliente, db, ids, _como = lidia
+    with db.get_db() as con:
+        con.execute("UPDATE users SET email = ''")
+    final = _entrega(db, ids["dani"], kind="final", status="pendiente")
+    _msg, aviso = _firmar(_docente(db), final, action="aprobar", feedback="Muy bien.")
+    assert aviso == "No se envió ningún correo: no hay dirección cargada."
+
+
+def test_quien_se_fue_del_grupo_no_recibe_la_devolucion(lidia, correo):
+    _cliente, db, ids, como = lidia
+    _entrega(db, ids["dani"])
+    _salir(como("eli"))
+    final = _entrega(db, ids["dani"], kind="final", status="pendiente")
+    _firmar(_docente(db), final, action="aprobar", feedback="Muy bien.")
+    assert list(correo) == ["dani@ejemplo.test"]
+
+
+def test_las_pantallas_dicen_a_que_direcciones_llega(lidia, correo):
+    """El docente ve las de todo el grupo; cada estudiante, sólo la propia."""
+    _cliente, db, ids, como = lidia
+    final = _entrega(db, ids["dani"], kind="final", status="pendiente")
+    assert "se notifica a dani@ejemplo.test y eli@ejemplo.test" in _docente(db).get(f"/admin/final/{final}").text
+    de_eli = como("eli").get(f"/entrega/{final}").text
+    assert "te va a llegar a eli@ejemplo.test" in de_eli and "dani@ejemplo.test" not in de_eli
+
+
+def test_la_nota_va_al_campus_para_cada_integrante(lidia, correo, campus):
+    _cliente, db, ids, _como = lidia
+    libro, entro = campus
+    entro("dani", "eli")
+    final = _entrega(db, ids["dani"], kind="final", status="pendiente")
+    msg, _aviso = _firmar(_docente(db), final, action="aprobar", feedback="Muy bien.", nota="9")
+    assert libro == {"sub-dani": 9.0, "sub-eli": 9.0}
+    assert msg.endswith(" Y quedó registrada en el campus para Dani Prueba y Eli Prueba (9 de 10).")
+    from app import lti
+    _servicio, filas, _err = lti._comparar_notas(1)
+    assert {f["nombre"]: f["estado"] for f in filas} == {"Dani Prueba": "igual", "Eli Prueba": "igual"}
+
+
+def test_se_dice_quien_del_grupo_nunca_entro_desde_el_campus(lidia, correo, campus):
+    """Y cuando entra, su nota aparece para mandar en la pantalla que compara."""
+    _cliente, db, ids, _como = lidia
+    libro, entro = campus
+    entro("dani")
+    final = _entrega(db, ids["dani"], kind="final", status="pendiente")
+    docente = _docente(db)
+    msg, _aviso = _firmar(docente, final, action="aprobar", feedback="Muy bien.", nota="9")
+    assert libro == {"sub-dani": 9.0}
+    assert " Y quedó registrada en el campus para Dani Prueba (9 de 10)." in msg
+    assert "(al campus no se mandó para Eli Prueba: esta persona nunca entró desde ahí)" in msg
+    entro("eli")
+    docente.post("/lti/notas/1", data={"user_id": str(ids["eli"])})
+    assert libro == {"sub-dani": 9.0, "sub-eli": 9.0}
+
+
+def test_la_nota_individual_al_campus_se_cuenta_como_siempre(lidia, correo, campus):
+    _cliente, db, ids, _como = lidia
+    libro, entro = campus
+    entro("ana")
+    final = _entrega(db, ids["ana"], kind="final", status="pendiente")
+    msg, _aviso = _firmar(_docente(db), final, action="aprobar", feedback="Muy bien.", nota="9")
+    assert libro == {"sub-ana": 9.0}
+    assert msg == "Devolución publicada para Ana Prueba. Y quedó registrada en el campus (9 de 10)."

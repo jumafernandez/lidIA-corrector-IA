@@ -192,14 +192,15 @@ def _sin_md(texto: str) -> str:
 
 # ------------------------------------------------------------------ situaciones
 
-def devolucion_aprobada(alumno: str, course, assignment, feedback_md: str, nota=None) -> tuple:
+def devolucion_aprobada(alumno: str, course, assignment, feedback_md: str, nota=None,
+                        grupal: bool = False) -> tuple:
     """El equipo docente firmó la corrección de una entrega final."""
     cursada = _cursada(course)
     inst = assignment["name"]
     asunto = f"Tu devolución de «{inst}» — {cursada}" if cursada else f"Tu devolución de «{inst}»"
 
-    intro = (f"Hola {alumno}: el equipo docente revisó y validó la devolución de tu entrega "
-             f"de «{inst}».")
+    cual = f"la entrega de tu grupo en «{inst}»" if grupal else f"tu entrega de «{inst}»"
+    intro = f"Hola {alumno}: el equipo docente revisó y validó la devolución de {cual}."
     nota_txt = "" if nota is None else f"\n\nNota: {nota:g} (de 10)."
     nota_html = "" if nota is None else f'<p class="nota">Nota: {nota:g} de 10</p>'
 
@@ -211,17 +212,19 @@ def devolucion_aprobada(alumno: str, course, assignment, feedback_md: str, nota=
     )
 
 
-def entrega_reabierta(alumno: str, course, assignment, motivo: str = "") -> tuple:
-    """El equipo docente reabrió la entrega: el estudiante puede volver a presentar."""
+def entrega_reabierta(alumno: str, course, assignment, motivo: str = "",
+                      grupal: bool = False) -> tuple:
+    """El equipo docente reabrió la entrega: el estudiante, o su grupo, puede volver a presentar."""
     cursada = _cursada(course)
     inst = assignment["name"]
-    intro = (f"Hola {alumno}: el equipo docente reabrió tu entrega de «{inst}». "
-             f"Podés corregirla y volver a presentarla.")
+    cual = f"la entrega de tu grupo en «{inst}»" if grupal else f"tu entrega de «{inst}»"
+    intro = (f"Hola {alumno}: el equipo docente reabrió {cual}. "
+             f"{'Pueden' if grupal else 'Podés'} corregirla y volver a presentarla.")
     extra_txt = f"\n\nComentario del equipo docente:\n{motivo}" if motivo else ""
     extra_html = (f'<div class="dev">{md(motivo)}</div>' if motivo else "")
 
     return _armar(
-        f"Reabrimos tu entrega de «{inst}» — {cursada}" if cursada else f"Reabrimos tu entrega de «{inst}»",
+        f"Reabrimos {cual} — {cursada}" if cursada else f"Reabrimos {cual}",
         f"Entrega reabierta: «{inst}»", cursada,
         f"{intro}{extra_txt}",
         f"<p>{intro}</p>{extra_html}",

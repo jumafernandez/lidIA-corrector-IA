@@ -13,7 +13,7 @@ sys.path.insert(0, str(RAIZ))
 # Todo lo que puede quedarse esperando a un modelo, a la red o a un PDF largo.
 LENTAS = {"answer_question", "explicar_errores", "generate_feedback", "leer_respuestas_faltantes",
           "puntuar_examen", "revisar_integridad", "split_items", "transcribe_images",
-          "transcribir_hojas", "_corregir_choice", "_asentar_nota", "_examen_cerrar"}
+          "transcribir_hojas", "_corregir_choice", "_asentar_nota", "_examen_cerrar", "_avisar"}
 
 
 def test_ninguna_ruta_asincrona_espera_al_modelo_trabando_la_aplicacion():

@@ -39,6 +39,9 @@
     {% for g in grupos %}
       <tr>
         <td>{{ g.alumno }} <span class="muted small">({{ g.login }})</span>
+          {%- if g.con %} <span class="pill pill-mini">Grupal</span>
+          <div class="muted small">con {{ g.con }}</div>
+          {%- elif g.destacada.max_integrantes > 1 %} <span class="pill pill-mini">Individual</span>{% endif %}
           {% if g.anteriores %}
           <details class="anteriores alt">
             <summary>{{ g.anteriores|length }} anterior{{ 'es' if g.anteriores|length != 1 }}</summary>

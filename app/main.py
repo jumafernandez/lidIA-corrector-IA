@@ -1992,6 +1992,45 @@ def _del_grupo(db, user_id: int, sub) -> bool:
     ).fetchone())
 
 
+def _integrantes(db, sub) -> list:
+    """Las personas para quienes vale una entrega: el grupo de quien la subió, o esa persona sola.
+
+    Cuenta el grupo que tiene hoy quien la subió, igual que el cupo y la definitiva: quien
+    se va del grupo se lleva lo que subió y deja de contar en lo de los demás.
+    """
+    g = grupo_de(db, sub["user_id"], sub["assignment_id"])
+    if g:
+        return miembros_de(db, g["id"])
+    return db.execute("SELECT * FROM users WHERE id = ?", (sub["user_id"],)).fetchall()
+
+
+def _con_quien(db, sub) -> str:
+    """Con quién es una entrega: el resto del grupo, o vacío si es individual."""
+    return _enumerar([m["full_name"] for m in _integrantes(db, sub) if m["id"] != sub["user_id"]])
+
+
+def _avisar(personas, armar) -> str:
+    """Le manda a cada persona su propio correo y cuenta en una frase cómo salió.
+
+    Van por separado, para que cada correo lleve el nombre de quien lo recibe y nadie vea
+    la dirección del resto. Que falle uno no frena a los demás. Son varios envíos seguidos:
+    desde una ruta asincrónica se llama con `en_otro_hilo`, para no frenar la aplicación.
+    """
+    llegaron, fallas = [], {}
+    for p in personas:
+        ok, detalle = emailer.enviar(p["email"], armar(first_name(p["full_name"])))
+        if ok:
+            llegaron.append(p["email"])
+        else:
+            fallas.setdefault(detalle, []).append(p["full_name"])
+    if not llegaron and len(fallas) == 1:
+        return next(iter(fallas))       # a todos les pasó lo mismo: se dice una vez
+    partes = [f"Se envió un correo a {_enumerar(llegaron)}."] if llegaron else []
+    partes += [f"Sin correo para {_enumerar(quienes)}: {detalle.split(': ', 1)[-1].rstrip('.')}."
+               for detalle, quienes in fallas.items()]
+    return " ".join(partes)
+
+
 @app.get("/entrega/{sid}", response_class=HTMLResponse)
 def entrega(request: Request, sid: int):
     user = auth.current_user(request)
@@ -2027,6 +2066,7 @@ def entrega(request: Request, sid: int):
             and not final_activa(db, user["id"], assignment["id"])
         )
         en_grupo = user["role"] == "student" and bool(grupo_de(db, user["id"], assignment["id"]))
+        con = _con_quien(db, sub)
     maxq = assignment["max_preguntas"]
     puede_preguntar = (
         user["role"] == "student" and sub["kind"] == "practica" and len(qs) < maxq
@@ -2035,7 +2075,7 @@ def entrega(request: Request, sid: int):
     return render(
         request, "entrega.html", sub=sub, owner=owner, course=course, assignment=assignment,
         qs=qs, maxq=maxq, q_restantes=max(0, maxq - len(qs)), puede_preguntar=puede_preguntar,
-        puede_promover=puede_promover, en_grupo=en_grupo, niveles=_niveles(sub),
+        puede_promover=puede_promover, en_grupo=en_grupo, con=con, niveles=_niveles(sub),
         detalle_nota=_detalle_nota(sub), incidentes=incidentes,
         embargo=embargo, publica_el=momento_cierre(assignment),
         fotos=_fotos(sub), corrigio=bool(_diff_transcripcion(sub)),
@@ -2311,7 +2351,7 @@ def admin_entregas(request: Request, curso: str | None = None, instancia: str | 
             params.append(instancia)
         where_sql = (" WHERE " + " AND ".join(where)) if where else ""
         rows = db.execute(
-            f"SELECT s.*, u.full_name, u.login, a.name AS instancia, c.name || ' ' || {periodo_sql('ce')} AS course_name "
+            f"SELECT s.*, u.full_name, u.login, a.name AS instancia, a.max_integrantes, c.name || ' ' || {periodo_sql('ce')} AS course_name "
             "FROM submissions s JOIN users u ON u.id = s.user_id "
             "JOIN assignments a ON a.id = s.assignment_id JOIN course_editions ce ON ce.id = a.edition_id "
             "JOIN courses c ON c.id = ce.course_id"
@@ -2361,6 +2401,8 @@ def admin_entregas(request: Request, curso: str | None = None, instancia: str | 
     grupos.sort(key=lambda g: (not g["pendiente"], -g["destacada"]["id"]))
 
     with get_db() as db:
+        for g in grupos:
+            g["con"] = _con_quien(db, g["destacada"])
         aviso = _consejo(db, user, "entregas")
     return render(request, "admin_entregas.html", grupos=grupos, stats=stats, cursos=cursos,
                   curso_f=curso, instancia_f=instancia, asignacion=asignacion, aviso=aviso)
@@ -2377,8 +2419,10 @@ def admin_final(request: Request, sid: int):
             return redirect("/admin/entregas")
         owner = db.execute("SELECT * FROM users WHERE id = ?", (sub["user_id"],)).fetchone()
         incidentes = _incidentes(db, sub)
+        con = _con_quien(db, sub)
+        correos = _enumerar([m["email"] for m in _integrantes(db, sub) if m["email"]])
     return render(
-        request, "admin_final.html", embargo=publicacion_diferida(assignment), publica_el=momento_cierre(assignment),
+        request, "admin_final.html", con=con, correos=correos, embargo=publicacion_diferida(assignment), publica_el=momento_cierre(assignment),
         fotos=_fotos(sub), diff_transcripcion=_diff_transcripcion(sub), sub=sub, owner=owner, course=course,
         assignment=assignment, repo_leido=_repo_leido(sub), niveles=_niveles(sub),
         detalle_nota=_detalle_nota(sub), incidentes=incidentes,
@@ -2401,6 +2445,9 @@ async def admin_final_post(request: Request, sid: int):
         if not sub or sub["kind"] != "final" or not can_access_edition(db, user, course["id"]):
             return redirect("/admin/entregas")
         owner = db.execute("SELECT * FROM users WHERE id = ?", (sub["user_id"],)).fetchone()
+        # Lo que entrega uno vale para todo el grupo, y la respuesta también les llega a todos.
+        integrantes = _integrantes(db, sub)
+        grupal = len(integrantes) > 1
         if action == "reabrir":
             db.execute(
                 "UPDATE submissions SET status = 'reabierta', reviewed_by = ?, reviewed_at = ? WHERE id = ?",
@@ -2437,20 +2484,17 @@ async def admin_final_post(request: Request, sid: int):
                 f"Devolución validada para {owner['full_name']}. Se publica al cierre del examen, el "
                 f"{fecha_corta(momento_cierre(assignment))}: hasta entonces no la ve, y el correo y la "
                 "nota al campus se mandan después."))
-        ok, detail = emailer.enviar(owner["email"], emailer.devolucion_aprobada(
-            first_name(owner["full_name"]), course, assignment, feedback.strip(), nota))
-        campus = lti.enviar_nota_al_campus(assignment["id"], owner["id"], nota)
-        return redirect("/admin/entregas",
-                        msg=f"Devolución publicada para {owner['full_name']}.{campus}",
-                        correo=aviso_correo(ok, detail))
+        correo = await en_otro_hilo(_avisar, integrantes, lambda nombre: emailer.devolucion_aprobada(
+            nombre, course, assignment, feedback.strip(), nota, grupal=grupal))
+        campus = await en_otro_hilo(lti.enviar_nota_al_campus, assignment["id"], integrantes, nota)
+        return redirect("/admin/entregas", correo=correo, msg=(
+            f"Devolución publicada para {'el grupo de ' if grupal else ''}{owner['full_name']}.{campus}"))
     if action == "reabrir":
-        ok, detail = emailer.enviar(owner["email"], emailer.entrega_reabierta(
-            first_name(owner["full_name"]), course, assignment, motivo_reabrir))
-        return redirect(
-            "/admin/entregas",
-            msg=f"Entrega de {owner['full_name']} reabierta: puede volver a entregar.",
-            correo=aviso_correo(ok, detail),
-        )
+        correo = await en_otro_hilo(_avisar, integrantes, lambda nombre: emailer.entrega_reabierta(
+            nombre, course, assignment, motivo_reabrir, grupal=grupal))
+        return redirect("/admin/entregas", correo=correo, msg=(
+            f"Entrega del grupo de {owner['full_name']} reabierta: pueden volver a entregar." if grupal else
+            f"Entrega de {owner['full_name']} reabierta: puede volver a entregar."))
     return redirect("/admin/entregas")
 
 
