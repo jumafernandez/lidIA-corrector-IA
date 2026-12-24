@@ -129,11 +129,13 @@
       {% for c in companeros %}{{ integrante(c) }}{% endfor %}
     </ul>
     <p class="muted small">El cupo de devoluciones y la entrega definitiva son del grupo: lo que entrega uno, vale para todos.</p>
-    {% if grupo_cerrado %}
-      <p class="muted small">El grupo ya tiene entregas, así que quedó cerrado. Si hubo un error, hablá con el equipo docente.</p>
+    {% if final %}
+      <p class="muted small">El grupo ya presentó la entrega definitiva, así que no cambia más.</p>
     {% else %}
       {% set libres = assignment.max_integrantes - companeros|length - 1 %}
-      {% if libres > 0 and user.active and course.active %}
+      {% if grupo_cerrado %}
+        {% if libres > 0 %}<p class="muted small">El grupo ya tiene entregas, así que no se puede sumar a nadie más.</p>{% endif %}
+      {% elif libres > 0 and user.active and course.active %}
       <details class="grupo-sumar">
         <summary>Sumar a alguien más</summary>
         <form method="post" action="{{ base }}/panel/instancia/{{ assignment.id }}/grupo" data-grupo="sumar"
@@ -144,8 +146,9 @@
         </form>
       </details>
       {% endif %}
+      {# Con entregas, cada uno se lleva lo que subió: se avisa antes, no después. #}
       <form method="post" action="{{ base }}/panel/instancia/{{ assignment.id }}/grupo" class="inline"
-            data-confirm="¿Salir del grupo y volver a entregar por tu cuenta?">
+            data-confirm="{{ '¿Salir del grupo? Te llevás las versiones que subiste vos, con sus devoluciones, y lo que usaste del cupo. Las de los demás quedan en el grupo.' if grupo_cerrado else '¿Salir del grupo y volver a entregar por tu cuenta?' }}">
         <input type="hidden" name="action" value="salir">
         <button type="submit" class="btn small ghost">Salir del grupo</button>
       </form>
@@ -155,7 +158,7 @@
     Cargá el DNI de cada integrante: el grupo comparte el cupo de devoluciones y la entrega definitiva.</p>
     {% if entregas %}
     <p class="flash warn">Ya presentaste versiones por tu cuenta. Si armás el grupo, cuentan para el cupo
-    del grupo junto con las de los demás, y el grupo queda cerrado desde el primer momento.</p>
+    del grupo junto con las de los demás, y ya no se va a poder sumar a nadie más.</p>
     {% endif %}
     <form method="post" action="{{ base }}/panel/instancia/{{ assignment.id }}/grupo" data-grupo="armar"
           data-confirm="" data-buscar="{{ base }}/panel/instancia/{{ assignment.id }}/grupo/dni"
@@ -199,8 +202,8 @@
       const nombres = campos.map(c => persona.get(c)).filter(Boolean).map(p => p.nombre);
       if (!nombres.length) { f.dataset.confirm = ""; return; }
       f.dataset.confirm = f.dataset.grupo === "sumar"
-        ? `¿Sumar a ${enumerar(nombres)} al grupo? Lo que haya presentado por su cuenta pasa a ser del grupo, y con la primera entrega el grupo queda cerrado.`
-        : `¿Armar el grupo con ${enumerar(nombres)}? Con la primera entrega queda cerrado, y lo que alguien ya haya presentado por su cuenta pasa a ser del grupo.`;
+        ? `¿Sumar a ${enumerar(nombres)} al grupo? Lo que haya presentado por su cuenta pasa a ser del grupo, y después de la primera entrega no se puede sumar a nadie más.`
+        : `¿Armar el grupo con ${enumerar(nombres)}? Después de la primera entrega no se puede sumar a nadie más, y lo que alguien ya haya presentado por su cuenta pasa a ser del grupo.`;
     }
 
     async function buscar(campo) {
@@ -408,17 +411,17 @@
        por buena. Cargar el mismo trabajo dos veces no tenía sentido, y además abría la
        puerta a que lo que firma el docente no sea lo que Lidia evaluó. #}
     {% if ultima %}
-      <p class="muted">Es la versión que ya presentaste, la que decidas dar por buena. No se
-      vuelve a corregir: va con la devolución que ya leíste, y la revisa y la valida el equipo docente.</p>
+      <p class="muted">Es {{ 'una versión que ya presentó el grupo' if grupo else 'la versión que ya presentaste' }}, la que decidan dar por buena. No se
+      vuelve a corregir: va con la devolución que ya tiene, y la revisa y la valida el equipo docente.</p>
       <p>Última versión presentada: <strong>{{ ultima.created_at|fecha }} hs</strong>
         {% if ultima.original_filename %}- {{ ultima.original_filename }}{% endif %}
         - <a href="{{ base }}/entrega/{{ ultima.id }}">ver su devolución</a></p>
       <form method="post" action="{{ base }}/entrega/{{ ultima.id }}/final"
-            data-confirm="Vas a presentar esa versión como entrega definitiva, con la devolución que ya tiene. Es tu entrega definitiva. ¿Confirmás?">
+            data-confirm="Vas a presentar esa versión como entrega definitiva, con la devolución que ya tiene. Es {{ 'la entrega definitiva de todo el grupo' if grupo else 'tu entrega definitiva' }}. ¿Confirmás?">
         <button type="submit" class="btn accent">Marcar esa versión como definitiva</button>
       </form>
       {% if entregas|length > 1 %}
-      <p class="muted small">¿Querés presentar otra de tus versiones? Abrí la que quieras desde el
+      <p class="muted small">¿Querés presentar otra {{ 'versión del grupo' if grupo else 'de tus versiones' }}? Abrí la que quieras desde el
       historial de abajo y marcala como definitiva desde ahí.</p>
       {% endif %}
     {% endif %}

@@ -1118,10 +1118,12 @@ def panel_instancia(request: Request, aid: int):
         # La última versión ya evaluada: es lo que se puede marcar como definitiva. La
         # definitiva no se sube aparte —sería cargar el mismo trabajo dos veces—, se
         # elige entre lo que ya recibió devolución.
+        # En un TP grupal es la última del grupo, la haya subido quien la haya subido.
+        ids = [m["id"] for m in miembros_de(db, g["id"])] if g else [user["id"]]
         ultima = db.execute(
-            "SELECT * FROM submissions WHERE user_id = ? AND assignment_id = ?"
-            " AND kind = 'practica' AND COALESCE(ai_feedback_md, '') != ''"
-            " ORDER BY id DESC LIMIT 1", (user["id"], aid),
+            f"SELECT * FROM submissions WHERE user_id IN ({','.join('?' * len(ids))})"
+            " AND assignment_id = ? AND kind = 'practica' AND COALESCE(ai_feedback_md, '') != ''"
+            " ORDER BY id DESC LIMIT 1", (*ids, aid),
         ).fetchone()
         grupo = grupo_de(db, user["id"], aid)
         companeros = [m for m in miembros_de(db, grupo["id"]) if m["id"] != user["id"]] if grupo else []
@@ -1245,9 +1247,10 @@ def panel_grupo_dni(request: Request, aid: int, dni: str = ""):
 async def panel_grupo(request: Request, aid: int):
     """El estudiante arma su grupo, suma a alguien más o se va del grupo.
 
-    El grupo se arma con el DNI de cada integrante. No se puede tocar una vez que tiene
-    entregas: el cupo y la devolución ya son del conjunto, y cambiar quién lo integra
-    reescribiría a quién le contaron.
+    El grupo se arma con el DNI de cada integrante. Una vez que tiene entregas ya no se
+    suma a nadie: el cupo y la devolución ya son del conjunto, y sumar a alguien le
+    cargaría lo que hicieron otros. Irse, en cambio, se puede siempre que el grupo no haya
+    presentado la definitiva.
     """
     user, resp = _require(request, "student")
     if resp:
@@ -1267,19 +1270,35 @@ async def panel_grupo(request: Request, aid: int):
             return redirect(volver, err="Tu inscripción a esta cursada está deshabilitada.")
 
         actual = grupo_de(db, user["id"], aid)
-        if actual and db.execute(
+        con_entregas = bool(actual) and bool(db.execute(
             "SELECT 1 FROM submissions WHERE assignment_id = ? AND user_id IN "
             "(SELECT user_id FROM grupo_miembros WHERE grupo_id = ?)", (aid, actual["id"])
-        ).fetchone():
-            return redirect(volver, err="El grupo ya tiene entregas: para cambiarlo, hablá con el equipo docente.")
+        ).fetchone())
 
         if form.get("action") == "salir":
+            # Se puede salir en cualquier momento. Cada entrega es de quien la subió, así que
+            # al irse cada uno se lleva sus versiones y lo que usó del cupo. La excepción es la
+            # definitiva: si se fuera quien la subió, el resto quedaría sin entrega y
+            # empezaría a recibir avisos de que le falta.
             if not actual:
                 return redirect(volver)
+            if final_activa(db, user["id"], aid):
+                return redirect(volver, err=("El grupo ya presentó la entrega definitiva: para salir, "
+                                             "el equipo docente tiene que reabrirla."))
             db.execute("DELETE FROM grupo_miembros WHERE grupo_id = ? AND user_id = ?", (actual["id"], user["id"]))
-            if not miembros_de(db, actual["id"]):
+            # El grupo que queda vacío se borra solo si nunca entregó: sus entregas lo siguen
+            # nombrando, y la base no deja borrar algo a lo que todavía se apunta.
+            if not miembros_de(db, actual["id"]) and not db.execute(
+                "SELECT 1 FROM submissions WHERE grupo_id = ?", (actual["id"],)
+            ).fetchone():
                 db.execute("DELETE FROM grupos WHERE id = ?", (actual["id"],))
+            if con_entregas:
+                return redirect(volver, msg=("Saliste del grupo. Te llevaste las versiones que subiste vos; "
+                                             "las de los demás quedaron en el grupo."))
             return redirect(volver, msg="Saliste del grupo: volvés a entregar por tu cuenta.")
+
+        if con_entregas:
+            return redirect(volver, err="El grupo ya tiene entregas: ya no se puede sumar a nadie.")
 
         # Un campo por integrante. Dentro de cada uno se aceptan también varios documentos
         # separados por coma, que era como se cargaban antes y como los pega quien tiene
@@ -1959,6 +1978,20 @@ async def _leer_fotos(fotos) -> list:
     return imagenes
 
 
+def _del_grupo(db, user_id: int, sub) -> bool:
+    """¿La entrega es de esta persona o de alguien de su grupo en esa instancia?
+
+    En un TP grupal lo que entrega uno vale para todos: cualquiera del grupo la ve, y
+    cualquiera puede presentarla como definitiva.
+    """
+    if sub["user_id"] == user_id:
+        return True
+    g = grupo_de(db, user_id, sub["assignment_id"])
+    return bool(g) and bool(db.execute(
+        "SELECT 1 FROM grupo_miembros WHERE grupo_id = ? AND user_id = ?", (g["id"], sub["user_id"])
+    ).fetchone())
+
+
 @app.get("/entrega/{sid}", response_class=HTMLResponse)
 def entrega(request: Request, sid: int):
     user = auth.current_user(request)
@@ -1969,14 +2002,8 @@ def entrega(request: Request, sid: int):
         if not sub:
             return redirect("/")
         if user["role"] == "student":
-            if sub["user_id"] != user["id"]:
-                g = grupo_de(db, user["id"], sub["assignment_id"])
-                mismo_grupo = bool(g) and bool(db.execute(
-                    "SELECT 1 FROM grupo_miembros WHERE grupo_id = ? AND user_id = ?",
-                    (g["id"], sub["user_id"]),
-                ).fetchone()) if g else False
-                if not mismo_grupo:
-                    return redirect("/")
+            if not _del_grupo(db, user["id"], sub):
+                return redirect("/")
         elif not can_access_edition(db, user, course["id"]):
             return redirect("/")
         qs = db.execute(
@@ -1999,6 +2026,7 @@ def entrega(request: Request, sid: int):
             and habilitada and abierta_p
             and not final_activa(db, user["id"], assignment["id"])
         )
+        en_grupo = user["role"] == "student" and bool(grupo_de(db, user["id"], assignment["id"]))
     maxq = assignment["max_preguntas"]
     puede_preguntar = (
         user["role"] == "student" and sub["kind"] == "practica" and len(qs) < maxq
@@ -2007,7 +2035,7 @@ def entrega(request: Request, sid: int):
     return render(
         request, "entrega.html", sub=sub, owner=owner, course=course, assignment=assignment,
         qs=qs, maxq=maxq, q_restantes=max(0, maxq - len(qs)), puede_preguntar=puede_preguntar,
-        puede_promover=puede_promover, niveles=_niveles(sub),
+        puede_promover=puede_promover, en_grupo=en_grupo, niveles=_niveles(sub),
         detalle_nota=_detalle_nota(sub), incidentes=incidentes,
         embargo=embargo, publica_el=momento_cierre(assignment),
         fotos=_fotos(sub), corrigio=bool(_diff_transcripcion(sub)),
@@ -2078,7 +2106,7 @@ def promover_a_final(request: Request, sid: int):
     volver = f"/entrega/{sid}"
     with get_db() as db:
         sub, assignment, course = _load_submission(db, sid)
-        if not sub or sub["user_id"] != user["id"] or sub["kind"] != "practica":
+        if not sub or sub["kind"] != "practica" or not _del_grupo(db, user["id"], sub):
             return redirect("/panel")
         if not sub["ai_feedback_md"]:
             return redirect(volver, err="Esta entrega todavía no tiene devolución.")

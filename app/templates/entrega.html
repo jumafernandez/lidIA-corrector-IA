@@ -142,12 +142,12 @@ la devolución no evalúa si el trabajo es coherente con lo que se propuso.</div
 <section class="card">
   <h2>¿Y ahora?</h2>
   <p class="muted small">Podés seguir trabajando y presentar otra versión, o dar esta por buena y
-  presentarla como tu entrega definitiva. Si la presentás, va con la devolución que ya tenés: no se
+  presentarla como {{ 'la entrega definitiva del grupo' if en_grupo else 'tu entrega definitiva' }}. Si la presentás, va con la devolución que ya tiene: no se
   vuelve a corregir, la revisa y la valida el equipo docente.</p>
   <div class="row-gap">
     <a class="btn" href="{{ base }}/panel/instancia/{{ assignment.id }}">Seguir trabajando</a>
     <form method="post" action="{{ base }}/entrega/{{ sub.id }}/final" class="inline"
-          data-confirm="Vas a presentar ESTA versión como entrega definitiva, con esta misma devolución. Es tu entrega definitiva. ¿Confirmás?">
+          data-confirm="Vas a presentar ESTA versión como entrega definitiva, con esta misma devolución. Es {{ 'la entrega definitiva de todo el grupo' if en_grupo else 'tu entrega definitiva' }}. ¿Confirmás?">
       <button type="submit" class="btn accent">Presentar esta versión como definitiva</button>
     </form>
   </div>
