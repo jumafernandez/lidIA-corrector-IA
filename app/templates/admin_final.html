@@ -57,11 +57,16 @@
   {% if repo_leido %}<br><span class="muted small">Lidia leyó {{ repo_leido }}</span>{% endif %}</p>
 {% endif %}
 {% if sub.sin_propuesta %}
-<div class="flash warn">Entregada <strong>sin adjuntar la propuesta aprobada</strong>. Lidia lo sabía
-y no evaluó la coherencia con lo propuesto: ese criterio lo tenés que mirar vos.</div>
+<div class="flash warn">Se corrigió <strong>sin una propuesta aprobada</strong>. Lidia lo sabía
+y no evaluó la coherencia con lo propuesto: eso lo tenés que mirar vos.</div>
 {% elif sub.propuesta_text %}
+{% if origen and not propuesta %}
+<div class="flash warn">La propuesta <strong>la adjuntó al entregar</strong>: no salió de las que
+calificaron en «{{ origen.name }}». Fijate que sea la que aprobaron.</div>
+{% endif %}
 <details class="alt">
-  <summary>Propuesta aprobada que adjuntó ({{ sub.propuesta_text|length }} caracteres)</summary>
+  <summary>{% if propuesta %}Propuesta calificada en «{{ propuesta.instancia }}»{% else %}Propuesta aprobada que adjuntó{% endif %} ({{ sub.propuesta_text|length }} caracteres)</summary>
+  {% if propuesta %}<p class="small"><a href="{{ base }}/entrega/{{ propuesta.id }}">Ver esa entrega con su devolución</a></p>{% endif %}
   <pre class="crudo">{{ sub.propuesta_text }}</pre>
 </details>
 {% endif %}

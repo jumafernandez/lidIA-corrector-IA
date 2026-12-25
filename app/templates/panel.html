@@ -288,8 +288,8 @@
   <form id="form-entrega" method="post" action="{{ base }}/entregar" enctype="multipart/form-data"
         data-confirm="{{ 'Vas a registrar tu ÚNICA entrega de esta evaluación: no vas a poder volver a entregar. ¿Confirmás?' if unica else 'Esto consume 1 de tus ' ~ restantes ~ ' devoluciones restantes. Vas a poder seguir mejorándola. ¿Presentás esta versión?' }}"
         data-lidia="{{ 'Lidia está registrando tu entrega' if assignment.tipo == 'choice' else 'Lidia está leyendo tu trabajo' }}"
-        {% if assignment.pide_propuesta %}data-avisar-si-falta="propuesta"
-        data-aviso="Vas a entregar sin adjuntar tu propuesta aprobada. Lidia va a corregir todo lo demás, pero no va a poder evaluar si el trabajo es coherente con lo que propusiste, y la entrega queda marcada como entregada sin propuesta. ¿Seguís igual?"{% endif %}>
+        {% if assignment.pide_propuesta and not propuestas %}data-avisar-si-falta="propuesta"
+        data-aviso="Vas a entregar sin adjuntar tu propuesta. Lidia va a corregir todo lo demás, pero no va a poder evaluar si el trabajo es coherente con lo que propusiste, y la entrega queda marcada como entregada sin propuesta. ¿Seguís igual?"{% endif %}>
 
     <input type="hidden" name="kind" value="{{ 'final' if unica else 'practica' }}">
     <input type="hidden" name="assignment_id" value="{{ assignment.id }}">
@@ -306,8 +306,29 @@
     </label>
     {% endif %}
     {% endif %}
-    {% if assignment.pide_propuesta %}
-    <label>Tu propuesta aprobada (PDF, Word o texto){{ info("Es la propuesta que ya te aprobó el equipo docente. Lidia la usa para ver si el trabajo hace lo que prometiste, y si se corrió del alcance, si lo explicás.") }}
+    {% if propuestas|length == 1 %}
+    {% set p = propuestas[0] %}
+    <p class="muted">Se corrige contra {{ 'tu propuesta aprobada' if p.propia else 'la propuesta aprobada de ' ~ p.de }}
+      {%- if p.archivo %} ({% if p.propia %}<a href="{{ base }}/entrega/{{ p.id }}">{{ p.archivo }}</a>{% else %}{{ p.archivo }}{% endif %}){% endif %}:
+      Lidia ya la tiene, no hace falta que la subas.</p>
+    {% elif propuestas %}
+    <label>Propuesta que desarrolla este trabajo
+      {{ info("Las personas de tu grupo presentaron propuestas distintas y las aprobó el equipo docente.
+      Elegí sobre cuál trabajaron: Lidia ya las tiene, no hace falta que la suban.") }}
+      <select name="propuesta_id">
+        {% for p in propuestas %}<option value="{{ p.id }}">{{ 'La tuya' if p.propia else 'La de ' ~ p.de }}{% if p.archivo %} ({{ p.archivo }}){% endif %}</option>
+        {% endfor %}
+      </select>
+    </label>
+    {% elif assignment.pide_propuesta %}
+    {% if propuesta_en_revision %}
+    <p class="muted">Tu propuesta está en revisión: cuando el equipo docente la apruebe, Lidia la toma
+      sola. Si preferís entregar antes, adjuntala acá.</p>
+    {% elif origen %}
+    <p class="muted">Todavía no tenés una propuesta aprobada en «{{ origen.name }}». Si la acordaste por
+      otro medio, adjuntala acá.</p>
+    {% endif %}
+    <label>Tu propuesta{{ ' aprobada' if not propuesta_en_revision }} (PDF, Word o texto){{ info(("" if propuesta_en_revision else "Es la que ya te aprobó el equipo docente. ") ~ "Lidia la usa para ver si el trabajo hace lo que prometiste, y si se corrió del alcance, si lo explicás.") }}
         <input type="file" name="propuesta" accept=".pdf,.docx,.ipynb,.html,.htm,.txt,.md">
     </label>
     {% endif %}

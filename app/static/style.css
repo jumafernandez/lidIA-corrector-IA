@@ -38,14 +38,9 @@ body {
 .brand, .brand:visited { font-family: var(--font-title); font-size: 1.45rem; font-weight: 800; color: #fff; -webkit-text-fill-color: #fff; text-decoration: none; letter-spacing: .4px; display: flex; align-items: center; gap: 8px; flex: 1; min-width: 0; }
 /* todo el bloque de identidad lleva al inicio; el hover lo hace evidente */
 .brand:hover .brand-txt, .brand:focus-visible .brand-txt { color: var(--amber); -webkit-text-fill-color: var(--amber); }
-.brand:hover .brand-sub { opacity: 1; }
 .brand:focus-visible { outline: 2px solid var(--amber); outline-offset: 4px; border-radius: 6px; }
 .brand-txt b { color: var(--amber); -webkit-text-fill-color: var(--amber); }
 .brand .lidia { width: 34px; height: auto; }
-.brand-sub { font-family: var(--font-title); font-size: .74rem; font-weight: 600; letter-spacing: .4px;
-  opacity: .8; color: #fff; -webkit-text-fill-color: #fff; margin-left: 6px; transition: opacity .15s;
-  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
-@media (max-width: 1100px) { .brand-sub { display: none; } }
 .topbar nav { display: flex; align-items: center; gap: 16px; flex-wrap: wrap; }
 .topbar nav a, .topbar nav a:visited { font-family: var(--font-title); color: #e8eef5; -webkit-text-fill-color: #e8eef5; text-decoration: none; font-weight: 600; font-size: .88rem; }
 .topbar nav a:hover { color: var(--amber); -webkit-text-fill-color: var(--amber); }
@@ -678,7 +673,7 @@ button.leer.sonando { opacity: 1; animation: leer-pulso 1.1s ease-in-out infinit
 
 /* Aviso que cuelga de la casilla que lo provoca: va corrido para que se lea como su
    consecuencia y no como un mensaje suelto de la pantalla. */
-.flash.sangria { margin: 6px 0 14px 26px; }
+.flash.sangria, label.sangria { margin: 6px 0 14px 26px; }
 
 /* La carga del documento va arriba de los campos: es el camino que la mayoría quiere,
    y los campos de abajo quedan para revisar lo leído o para cargar a mano. */

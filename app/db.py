@@ -716,6 +716,17 @@ def init_db():
             # 035 — Y cada estudiante puede apagar los suyos desde «Tu cuenta».
             db.execute("ALTER TABLE users ADD COLUMN quiere_recordatorios INTEGER NOT NULL DEFAULT 1")
 
+        cols = {r["name"] for r in db.execute("PRAGMA table_info(assignments)")}
+        if "propuesta_de" not in cols:
+            # 036 — De qué instancia sale la propuesta contra la que se corrige un trabajo.
+            # Hasta acá la volvía a subir el estudiante, y nada aseguraba que fuera la que se
+            # le aprobó. Vacío = la sigue adjuntando, que es como quedan las que ya existían.
+            db.execute("ALTER TABLE assignments ADD COLUMN propuesta_de INTEGER"
+                       " REFERENCES assignments(id) ON DELETE SET NULL")
+            # Y de qué entrega salió la que se usó. Vacío con texto = la adjuntó a mano.
+            db.execute("ALTER TABLE submissions ADD COLUMN propuesta_sid INTEGER"
+                       " REFERENCES submissions(id) ON DELETE SET NULL")
+
         # Relleno para las cuentas que ya existían, donde no hay registro de cuándo se
         # fijó la contraseña. Se usa la evidencia de que la persona entró alguna vez:
         # haber usado un enlace, tener sesión, o haber entregado algo. Quien no tiene
@@ -1152,3 +1163,26 @@ def final_activa(db, user_id: int, assignment_id: int):
         "AND status IN ('pendiente', 'aprobada') ORDER BY id DESC LIMIT 1",
         [*ids, assignment_id],
     ).fetchone()
+
+
+def propuestas_aprobadas(db, user_id: int, assignment) -> list:
+    """Contra qué propuestas se puede corregir lo que entregue esta persona, la suya primero.
+
+    Salen de la instancia que vinculó el equipo docente: la definitiva que ya validó, de esta
+    persona o de alguien con quien hace este trabajo. No cuentan la que espera revisión, la
+    que se reabrió ni la que quedó por debajo de la nota de aprobación.
+
+    Casi siempre es una sola. Son varias cuando se juntan para el trabajo final personas que
+    habían propuesto cosas distintas, y ahí tienen que decir ellas sobre cuál trabajaron.
+    """
+    if not assignment["pide_propuesta"] or not assignment["propuesta_de"]:
+        return []
+    origen = get_assignment(db, assignment["propuesta_de"])
+    del_grupo = _ids_del_grupo(db, user_id, assignment["id"])
+    salida = {}
+    for uid in [user_id, *(i for i in del_grupo if i != user_id)]:
+        f = final_activa(db, uid, origen["id"])
+        if (f and f["status"] == "aprobada" and f["work_text"].strip()
+                and (f["nota"] is None or f["nota"] >= origen["nota_aprobacion"])):
+            salida.setdefault(f["id"], f)
+    return list(salida.values())

@@ -63,7 +63,7 @@ LLM_API_KEY=sk-...
 
 En `.env.example` hay ejemplos para Gemini (capa gratuita), DeepSeek y **Ollama local** (si la universidad prefiere que ningún dato salga a terceros). Ojo: `uvicorn` solo lee el `.env` con `--env-file .env` (en Docker lo inyecta compose).
 
-**Costo estimado** con `gpt-4.1-mini`: una devolución completa ronda los 15–20 k tokens de entrada y ~1,5 k de salida → **~1 centavo de dólar**. Dos cohortes completas (55 estudiantes × 3 preliminares + preguntas + definitiva) difícilmente superen los **US$ 3–5** en total. Con `claude-opus-5-5`, medido con trabajos reales, cada devolución cuesta **~13 centavos** y tarda unos 45 segundos.
+**Costo estimado** con `gpt-4.1-mini`: una devolución completa ronda los 15–20 k tokens de entrada y ~1,5 k de salida → **~1 centavo de dólar**. Dos cohortes completas (55 estudiantes × 3 preliminares + preguntas + definitiva) difícilmente superen los **US$ 3–5** en total. Con `claude-opus-5-5`, medido con trabajos reales, cada devolución cuesta **~13 centavos** y tarda unos 45 segundos; un trabajo de 20 páginas, unos 20 centavos, y uno de 60, que es el máximo que se lee, unos 40.
 
 ## Docker
 
@@ -139,6 +139,7 @@ Se instala con `systemctl enable --now lidia-avisos.timer`. `Persistent=true` re
 
 * **Cursos** — una **materia** tiene varias **cursadas** (2025, 2026, contracursada…). La coordinación las crea y asigna docentes. Cada cursada tiene su **programa** (contenidos, bibliografía, equipo docente): Lidia lo usa como contexto en todas sus instancias, para situar los comentarios en las unidades que se dieron y no reclamar temas que el curso no cubrió. El programa no es criterio de evaluación: el estándar es la consigna y la rúbrica.
 * **Instancias de evaluación** — cada cursada tiene las suyas (TP, parcial, propuesta, trabajo final), con su tipo, consigna, rúbrica o respuestas esperadas, cupos y cantidad máxima de integrantes. Las gestionan los docentes de la cursada desde su ficha.
+* **Trabajos que desarrollan una propuesta** — en la definición de un trabajo abierto se marca «Se corrige contra una propuesta aprobada» y se elige de qué instancia sale. Lidia toma la definitiva que ya validó el equipo docente, de esa persona o de alguien de su grupo, y nadie la vuelve a subir; si en el grupo hay más de una, dicen cuál desarrollaron. Verifica que el trabajo cumpla como mínimo con lo propuesto y lo cuenta en un apartado propio, sin cambiar el nivel de ningún criterio de la rúbrica. Recibe además la devolución que se le hizo a la propuesta, para que un cambio sugerido ahí no cuente como un desvío. Quien no tenga una aprobada la puede adjuntar al entregar, y el equipo docente ve cuál de los dos casos es.
 * **Docentes** — ABM de la coordinación: usuario, contraseña generada, cursos a cargo.
 * **Estudiantes** — alta individual, CSV o pegado masivo; ficha con correo, inscripciones y el **perfil de corrección**: orientación de la devolución para esa persona (más técnica, más pedagógica…). Ajusta tono y foco; el estándar de exigencia es el mismo para todo el grupo.
 * **Configuración** — lo global: aviso para deshabilitados y si se envía el nombre de pila al modelo.

@@ -3,7 +3,10 @@ import io
 import json
 import re
 
-MAX_CHARS = 24_000  # ~9k tokens: suficiente para un TFI, evita facturas sorpresa
+# Un trabajo final tiene que entrar entero: lo que quede afuera se corrige como si faltara, y con
+# 24.000 (unas ocho páginas) uno completo salía con criterios en «No presente». Son unas 60 páginas;
+# está para que un archivo enorme no se convierta en una factura sorpresa.
+MAX_CHARS = 200_000
 MAX_UPLOAD_BYTES = 15 * 1024 * 1024
 # Un notebook con gráficos pesa mucho más que un informe, y casi todo ese peso son
 # imágenes en base64 que descartamos al leerlo. Rechazarlo por tamaño sería rechazar

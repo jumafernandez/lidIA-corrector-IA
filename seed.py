@@ -341,13 +341,16 @@ def crear_demo(db):
 
     print("\nInstancias de evaluación:")
     for clave, instancias in INSTANCIAS_DEMO.items():
+        aid = None
         for inst in instancias:
+            # el trabajo que se corrige contra una propuesta va siempre después de la propuesta
+            origen = aid if inst.get("pide_propuesta") else None
             aid = db.execute(
                 "INSERT INTO assignments (edition_id, name, active, tipo, consigna, rubrica,"
-                " max_integrantes, pide_propuesta, requiere_revision, created_at)"
-                " VALUES (?, ?, 1, ?, ?, ?, ?, ?, ?, ?)",
+                " max_integrantes, pide_propuesta, propuesta_de, requiere_revision, created_at)"
+                " VALUES (?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (ediciones[clave], inst["nombre"], inst["tipo"], inst["consigna"], inst["rubrica"],
-                 inst.get("max_integrantes", 1), inst.get("pide_propuesta", 0),
+                 inst.get("max_integrantes", 1), inst.get("pide_propuesta", 0), origen,
                  inst.get("requiere_revision", 1), utcnow()),
             ).lastrowid
             extra = ""

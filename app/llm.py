@@ -161,7 +161,7 @@ _FORMATO_ABIERTO = """
 FORMATO OBLIGATORIO de la devolución (Markdown).
 No numeres los apartados: usá títulos. Si numerás los apartados, cualquier lista que
 escribas adentro de uno continúa esa numeración y la devolución sale corrida.
-Cada apartado va con su título en formato «### Título», exactamente estos cinco y en este orden:
+Cada apartado va con su título en formato «### Título», exactamente estos {cuantos} y en este orden:
 
 ### Lo que entregaste
 2 o 3 líneas que resuman el trabajo recibido, para que quede claro qué se leyó.
@@ -178,7 +178,7 @@ El nivel se decide contra lo que pide ese criterio, no contra el trabajo ideal:
 - En desarrollo: está planteado, pero le falta algo que el criterio sí pide.
 - Insuficiente: hay un intento que no alcanza a cubrir el criterio.
 - No presente: no hay nada sobre el criterio.
-
+{propuesta}
 ### Fortalezas
 2 o 3 puntos fuertes reales del trabajo.
 
@@ -214,6 +214,16 @@ REGLAS:
   una devolución, y es una lección en sí misma.
 - Esta evaluación es orientativa: la calificación final la define el equipo docente. No pongas nota numérica.
 - Mantené el mismo estándar de exigencia para todo el grupo.
+"""
+
+# El apartado que se suma cuando el trabajo se corrige contra una propuesta aprobada. Va
+# aparte de la rúbrica a propósito: la rúbrica es la misma para todos y de ahí sale la nota;
+# la propuesta es lo que se comprometió a hacer cada uno.
+_APARTADO_PROPUESTA = """
+### Cumplimiento de la propuesta
+Qué de lo que se comprometió en la propuesta aprobada está hecho, qué falta y qué cambió. Si está
+todo, alcanza con decirlo en una o dos líneas. Si algo falta o cambió, nombralo y decí si el trabajo
+lo explica.
 """
 
 _FORMATO_ESCRITO_PRACTICA = """
@@ -449,19 +459,30 @@ def _system_prompt(cfg: dict, profile: str, kind: str) -> str:
     if cfg.get("propuesta", "").strip():
         # El texto de la propuesta no va acá: lo escribió el estudiante y este mensaje es el
         # de las instrucciones. Va con el resto de su material, marcado, en el del usuario.
-        parts.append(
+        alcance = (
             "ALCANCE ACORDADO: junto con la entrega vas a recibir la propuesta que el estudiante "
-            "presentó y que el equipo docente aprobó antes de este trabajo. Corregí la coherencia "
-            "entre esa propuesta y lo entregado. Los desvíos no son un error en sí mismos: lo que se "
-            "evalúa es si están explicados y fundamentados. Si el trabajo hace algo distinto de lo "
-            "propuesto sin decirlo, señalalo."
+            "presentó y que el equipo docente aprobó antes de este trabajo. Verificá que el trabajo la "
+            "cumpla y contalo en el apartado «Cumplimiento de la propuesta»:\n"
+            "- Lo propuesto es el piso: si el trabajo hace más, está bien.\n"
+            "- Si falta algo de lo que se comprometió, nombralo.\n"
+            "- Un cambio no es un error en sí mismo: lo que importa es si está explicado y "
+            "fundamentado. Si hace algo distinto de lo propuesto sin decirlo, señalalo.\n"
+            "- Esto no cambia el nivel de ningún criterio de la rúbrica, salvo que un criterio hable "
+            "de la propuesta."
         )
+        if cfg.get("propuesta_devolucion", "").strip():
+            alcance += (
+                "\n- Después de la propuesta viene la devolución que le hizo el equipo docente. Un "
+                "cambio que responde a algo que ahí se le sugirió está bien, aunque el trabajo no lo "
+                "explique. Lo que se le sugirió y no tomó no lo menciones: no era un requisito."
+            )
+        parts.append(alcance)
     elif cfg.get("pide_propuesta"):
         parts.append(
             "ADVERTENCIA: esta instancia se corrige contra la propuesta aprobada del estudiante, pero "
-            "el estudiante no la adjuntó. Corregí todo lo demás con normalidad y decí explícitamente, "
-            "en una línea, que la coherencia con la propuesta no se pudo evaluar porque no fue "
-            "adjuntada. No inventes qué decía la propuesta ni supongas su contenido."
+            "no hay ninguna disponible para esta entrega. Corregí todo lo demás con normalidad y decí "
+            "explícitamente, en una línea, que por eso no se pudo evaluar la coherencia con la "
+            "propuesta. No inventes qué decía ni supongas su contenido."
         )
     if tipo in ("escrito", "choice"):
         if cfg.get("items"):
@@ -476,7 +497,9 @@ def _system_prompt(cfg: dict, profile: str, kind: str) -> str:
                 + cfg.get("respuestas", "").strip()
             )
     if tipo == "abierto":
-        formato = _FORMATO_ABIERTO
+        con_propuesta = bool(cfg.get("propuesta", "").strip())
+        formato = _FORMATO_ABIERTO.format(cuantos="seis" if con_propuesta else "cinco",
+                                          propuesta=_APARTADO_PROPUESTA if con_propuesta else "")
         if kind == "final":
             formato += (
                 "\nEsta es una ENTREGA FINAL: tu devolución será revisada y firmada por el equipo docente antes "
@@ -539,10 +562,17 @@ def _user_prompt(cfg: dict, first_name: str, work_text: str, truncated: bool) ->
     else:
         partes = [f"{who}Entrega a evaluar:{note}", _bloque(marca, "ENTREGA", work_text)]
     if cfg.get("propuesta", "").strip():
+        # Va entera: el texto de una entrega ya viene con tope, y lo que se corte de la
+        # propuesta es algo que se comprometió y no se va a poder verificar.
         partes.append(
-            "PROPUESTA APROBADA del estudiante, para evaluar la coherencia con lo entregado:\n"
-            + _bloque(marca, "PROPUESTA", _recortar(cfg["propuesta"].strip(), 8000))
+            "PROPUESTA APROBADA del estudiante, para verificar que lo entregado la cumpla:\n"
+            + _bloque(marca, "PROPUESTA", cfg["propuesta"].strip())
         )
+        if cfg.get("propuesta_devolucion", "").strip():
+            partes.append(
+                "DEVOLUCIÓN QUE EL EQUIPO DOCENTE LE HIZO A ESA PROPUESTA (no la escribió el "
+                "estudiante):\n---\n" + cfg["propuesta_devolucion"].strip() + "\n---"
+            )
     if cfg.get("repo_texto", "").strip():
         partes.append(
             "CÓDIGO DEL REPOSITORIO que el estudiante enlazó junto con la entrega. Es parte de lo "
@@ -906,11 +936,14 @@ def answer_question(cfg: dict, first_name: str, work_text: str, feedback_md: str
     system += "\n\n" + REGLA_MATERIAL.format(marca=marca)
     name = f"Estudiante: {first_name}.\n" if first_name and cfg.get("enviar_nombre") == "1" else ""
     context = (
-        f"{name}ENTREGA EVALUADA (extracto):\n"
-        + _bloque(marca, "ENTREGA", work_text[:8000])
+        f"{name}ENTREGA EVALUADA:\n"
+        + _bloque(marca, "ENTREGA", work_text)
         + "\n\nDEVOLUCIÓN EMITIDA (la escribiste vos, no el estudiante):\n---\n"
         + feedback_md + "\n---"
     )
+    if cfg.get("propuesta", "").strip():
+        context += ("\n\nPROPUESTA APROBADA contra la que se corrigió:\n"
+                    + _bloque(marca, "PROPUESTA", cfg["propuesta"].strip()))
     messages = [{"role": "system", "content": system}, {"role": "user", "content": context}]
     for q, a in history:
         messages.append({"role": "user", "content": q})

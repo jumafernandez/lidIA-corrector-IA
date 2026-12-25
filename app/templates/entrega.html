@@ -20,8 +20,11 @@
 <p class="muted">{{ owner.full_name }}{% if con %} <span class="pill pill-mini">Grupal</span> con {{ con }}{% elif assignment.max_integrantes > 1 %} <span class="pill pill-mini">Individual</span>{% endif %} - {{ course.name }} - {{ assignment.name }} - {{ sub.created_at|fecha }} hs - {% if sub.archivo_ruta %}<a href="{{ base }}/entrega/{{ sub.id }}/archivo">📎 {{ sub.original_filename }}</a>{% if sub.archivo_bytes %} ({{ (sub.archivo_bytes / 1024)|round|int }} KB){% endif %}{% else %}{{ sub.original_filename or 'texto pegado' }}{% endif %} - {{ sub.text_chars }} caracteres{% if sub.truncated %} (texto truncado para el análisis){% endif %}</p>
 
 {% if sub.sin_propuesta %}
-<div class="flash warn">Esta entrega se hizo <strong>sin adjuntar la propuesta aprobada</strong>, así que
+<div class="flash warn">Esta entrega se corrigió <strong>sin una propuesta aprobada</strong>, así que
 la devolución no evalúa si el trabajo es coherente con lo que se propuso.</div>
+{% elif propuesta %}
+<p class="muted">Se corrige contra la propuesta aprobada en
+  {% if propuesta.se_puede_ver %}<a href="{{ base }}/entrega/{{ propuesta.id }}">{{ propuesta.instancia }}</a>{% else %}{{ propuesta.instancia }}{% endif %}.</p>
 {% endif %}
 
 {% if fotos %}

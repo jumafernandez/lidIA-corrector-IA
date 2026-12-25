@@ -35,6 +35,7 @@ from .db import (ahora_local, all_courses, anio_actual, examen_con_cierre, momen
                  course_editions, edition_assignments, edition_teachers, enroll, final_activa,
                  get_assignment, get_config, get_course, get_db, get_edition, init_db,
                  is_enrolled, items_puntaje_total, practicas_usadas, preguntas_usadas,
+                 propuestas_aprobadas,
                  set_config, staff_editions, student_editions, teacher_edition_ids,
                  utcnow, visible_courses, publicacion_diferida,
 )
@@ -1129,6 +1130,15 @@ def panel_instancia(request: Request, aid: int):
         # importa saber que lo que había escrito sigue ahí.
         empezado = bool(assignment["en_plataforma"]
                         and examen_mod.borrador(db, user["id"], aid))
+        # Contra qué propuesta se va a corregir. Si está vinculada y aprobada no se vuelve a
+        # pedir; si la que presentó espera revisión, se le dice en lugar de pedírsela y nada más.
+        origen = _origen_de(db, assignment)
+        propuestas = [
+            {"id": p["id"], "archivo": p["original_filename"],
+             "propia": _del_grupo(db, user["id"], p),
+             "de": db.execute("SELECT full_name FROM users WHERE id = ?", (p["user_id"],)).fetchone()["full_name"]}
+            for p in propuestas_aprobadas(db, user["id"], assignment)]
+        presentada = final_activa(db, user["id"], origen["id"]) if origen and not propuestas else None
     maxp = assignment["max_practicas"]
     abierta, motivo_cierre = ventana_entrega(assignment)
     if not course["active"]:
@@ -1148,6 +1158,8 @@ def panel_instancia(request: Request, aid: int):
         grupo=grupo, companeros=companeros, grupo_cerrado=grupo_cerrado,
         ventana_abierta=abierta, motivo_cierre=motivo_cierre,
         respondible=respondible, ultima=ultima, empezado=empezado,
+        propuestas=propuestas, origen=origen,
+        propuesta_en_revision=bool(presentada) and presentada["status"] == "pendiente",
         embargo=bool(final) and publicacion_diferida(assignment), publica_el=momento_cierre(assignment),
     )
 
@@ -1595,6 +1607,26 @@ def _examen_cerrar(user, assignment, course, items, cfg, respuestas, vencido: bo
     return redirect(f"/entrega/{sid}", msg=entregada + " Queda en revisión del equipo docente.")
 
 
+def _con_propuesta(cfg: dict, aprobada) -> str:
+    """Suma a lo que recibe el modelo la propuesta aprobada y lo que se le contestó.
+
+    La devolución va porque el trabajo pudo haber cambiado algo que ahí se le sugirió, y sin
+    verla ese cambio parecería un desvío. Devuelve el texto de la propuesta, que se guarda
+    con la entrega.
+    """
+    cfg["propuesta"] = aprobada["work_text"] if aprobada else ""
+    cfg["propuesta_devolucion"] = (aprobada["final_feedback_md"] or "") if aprobada else ""
+    return cfg["propuesta"]
+
+
+def _propuesta_usada(db, user, sub) -> dict | None:
+    """De qué entrega salió la propuesta contra la que se corrigió esta, para poder ir a verla."""
+    p = db.execute("SELECT s.*, a.name AS instancia FROM submissions s JOIN assignments a"
+                   " ON a.id = s.assignment_id WHERE s.id = ?", (sub["propuesta_sid"],)).fetchone()
+    return p and {"id": p["id"], "archivo": p["original_filename"], "instancia": p["instancia"],
+                  "se_puede_ver": user["role"] != "student" or _del_grupo(db, user["id"], p)}
+
+
 @app.post("/entregar", dependencies=[Depends(un_envio_por_vez)])
 async def entregar(
     request: Request,
@@ -1606,6 +1638,7 @@ async def entregar(
     fotos_n: int = Form(0),
     token: str = Form(""),
     propuesta: UploadFile | None = File(None),
+    propuesta_id: int = Form(0),
     repo: str = Form(""),
 ):
     user, resp = _require(request, "student")
@@ -1649,6 +1682,7 @@ async def entregar(
             return redirect(back, err="Ya tenés una entrega definitiva en curso.")
         if assignment["modalidad"] == "papel" and origen != "foto":
             return redirect(back, err="Esta instancia se entrega en papel: subí las fotos de tu hoja.")
+        aprobadas = propuestas_aprobadas(db, user["id"], assignment)
 
     # Examen en papel con hojas en espera: el texto llega por hoja, editable, y las fotos se
     # guardan con la entrega al confirmar. Lo que leyó el modelo se conserva aparte, para
@@ -1703,17 +1737,19 @@ async def entregar(
     except ExtractionError as exc:
         return redirect(back, err=str(exc))
 
-    # Alcance acordado: la propuesta ya aprobada, que el estudiante sube junto con el
-    # trabajo. Si la instancia la pide y no viene, se corrige igual y queda marcado.
-    propuesta_text = ""
-    if assignment["pide_propuesta"] and propuesta and propuesta.filename:
+    # Alcance acordado: la propuesta ya aprobada. Si la instancia está vinculada con la que
+    # la recibe, sale de la definitiva que validó el equipo docente. Si no hay ninguna, vale
+    # la que se adjunte con el trabajo; y si tampoco, se corrige igual y queda marcado.
+    aprobada = next((p for p in aprobadas if p["id"] == propuesta_id), aprobadas[0] if aprobadas else None)
+    propuesta_text = _con_propuesta(cfg, aprobada)
+    if assignment["pide_propuesta"] and not aprobada and propuesta and propuesta.filename:
         try:
             propuesta_text, _ = await en_otro_hilo(
                 extract_text, propuesta.filename, await propuesta.read())
         except ExtractionError as exc:
             return redirect(back, err=f"No se pudo leer la propuesta adjunta: {exc}")
+        cfg["propuesta"] = propuesta_text
     sin_propuesta = bool(assignment["pide_propuesta"] and not propuesta_text.strip())
-    cfg["propuesta"] = propuesta_text
 
     # El repositorio que el estudiante declaró. Si falla se avisa y no se corrige: el
     # enlace roto es del estudiante y lo puede arreglar, y corregir sin el código cuando
@@ -1729,9 +1765,10 @@ async def entregar(
 
     # Revisión de integridad: una pasada aparte, solo sobre el material del estudiante.
     # Si el mismo llamado que puede ser manipulado fuera el que reporta la manipulación,
-    # el reporte no valdría nada.
+    # el reporte no valdría nada. La propuesta que ya validó el equipo docente no entra: se
+    # revisó cuando la entregaron, y acá le quitaría lugar al trabajo.
     alerta = await en_otro_hilo(revisar_integridad, "\n\n".join(
-        x for x in (work_text, propuesta_text, cfg.get("repo_texto", "")) if x))
+        x for x in (work_text, "" if aprobada else propuesta_text, cfg.get("repo_texto", "")) if x))
 
     tele = {}
     nota_calculada = None
@@ -1769,14 +1806,15 @@ async def entregar(
             "INSERT INTO submissions (user_id, assignment_id, kind, status, original_filename, work_text,"
             " text_chars, truncated, ai_feedback_md, model_used, error, created_at,"
             " grupo_id, cfg_snapshot, tokens_in, tokens_out, latencia_ms, finish_reason,"
-            " propuesta_text, sin_propuesta, repo_url, repo_resumen, alerta, nota, niveles, imagenes,"
-            " paginas, paginas_vistas)"
-            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            " propuesta_text, propuesta_sid, sin_propuesta, repo_url, repo_resumen, alerta, nota, niveles,"
+            " imagenes, paginas, paginas_vistas)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (user["id"], assignment_id, kind, status, filename, work_text, len(work_text), int(truncated),
              feedback, model, error, utcnow(),
              grupo["id"] if grupo else None, json.dumps(cfg, ensure_ascii=False),
              tele.get("tokens_in"), tele.get("tokens_out"), tele.get("latencia_ms"),
-             tele.get("finish_reason"), propuesta_text, int(sin_propuesta),
+             tele.get("finish_reason"), propuesta_text, aprobada["id"] if aprobada else None,
+             int(sin_propuesta),
              repo_url, repo_resumen, alerta,
              # En el multiple choice la nota viene calculada y queda propuesta en la ficha;
              # el docente la confirma o la cambia, igual que antes. En el resto va vacía.
@@ -2061,6 +2099,7 @@ def entrega(request: Request, sid: int):
         )
         en_grupo = user["role"] == "student" and bool(grupo_de(db, user["id"], assignment["id"]))
         con = _con_quien(db, sub)
+        propuesta = _propuesta_usada(db, user, sub)
     maxq = assignment["max_preguntas"]
     puede_preguntar = (
         user["role"] == "student" and sub["kind"] == "practica" and len(qs) < maxq
@@ -2069,7 +2108,8 @@ def entrega(request: Request, sid: int):
     return render(
         request, "entrega.html", sub=sub, owner=owner, course=course, assignment=assignment,
         qs=qs, maxq=maxq, q_restantes=max(0, maxq - len(qs)), puede_preguntar=puede_preguntar,
-        puede_promover=puede_promover, en_grupo=en_grupo, con=con, niveles=_niveles(sub),
+        puede_promover=puede_promover, en_grupo=en_grupo, con=con, propuesta=propuesta,
+        niveles=_niveles(sub),
         detalle_nota=_detalle_nota(sub), incidentes=incidentes,
         embargo=embargo, publica_el=momento_cierre(assignment),
         fotos=_fotos(sub), corrigio=bool(_diff_transcripcion(sub)),
@@ -2159,12 +2199,12 @@ def promover_a_final(request: Request, sid: int):
         nueva_id = db.execute(
             "INSERT INTO submissions (user_id, assignment_id, kind, status, original_filename,"
             " work_text, text_chars, truncated, ai_feedback_md, model_used, error, created_at,"
-            " grupo_id, cfg_snapshot, propuesta_text, sin_propuesta, repo_url, repo_resumen,"
+            " grupo_id, cfg_snapshot, propuesta_text, propuesta_sid, sin_propuesta, repo_url, repo_resumen,"
             " alerta, niveles, imagenes, paginas, paginas_vistas, archivo_ruta, archivo_bytes,"
             " archivo_sha256, promovida_de, fotos, texto_original)"
             " SELECT user_id, assignment_id, 'final', ?, original_filename,"
             " work_text, text_chars, truncated, ai_feedback_md, model_used, error, ?,"
-            " ?, cfg_snapshot, propuesta_text, sin_propuesta, repo_url, repo_resumen,"
+            " ?, cfg_snapshot, propuesta_text, propuesta_sid, sin_propuesta, repo_url, repo_resumen,"
             " alerta, niveles, imagenes, paginas, paginas_vistas, archivo_ruta, archivo_bytes,"
             " archivo_sha256, id, fotos, texto_original FROM submissions WHERE id = ?",
             (estado, utcnow(), grupo["id"] if grupo else None, sid),
@@ -2292,7 +2332,7 @@ def pregunta(request: Request, sid: int, question: str = Form(...)):
         if not inscripcion_habilitada(db, user["id"], course["id"]):
             return redirect(f"/entrega/{sid}",
                             err="Tu inscripción a esta cursada está deshabilitada.")
-        cfg = assignment_cfg(db, course, assignment)
+        cfg = {**assignment_cfg(db, course, assignment), "propuesta": sub["propuesta_text"] or ""}
         if preguntas_usadas(db, sid) >= assignment["max_preguntas"]:
             return redirect(f"/entrega/{sid}", err="Ya usaste todas las preguntas de esta entrega.")
         history = [
@@ -2421,8 +2461,10 @@ def admin_final(request: Request, sid: int):
         incidentes = _incidentes(db, sub)
         con = _con_quien(db, sub)
         correos = _enumerar([m["email"] for m in _integrantes(db, sub) if m["email"]])
+        propuesta, origen = _propuesta_usada(db, user, sub), _origen_de(db, assignment)
     return render(
-        request, "admin_final.html", con=con, correos=correos, embargo=publicacion_diferida(assignment), publica_el=momento_cierre(assignment),
+        request, "admin_final.html", con=con, correos=correos, propuesta=propuesta, origen=origen,
+        embargo=publicacion_diferida(assignment), publica_el=momento_cierre(assignment),
         fotos=_fotos(sub), diff_transcripcion=_diff_transcripcion(sub), sub=sub, owner=owner, course=course,
         assignment=assignment, repo_leido=_repo_leido(sub), niveles=_niveles(sub),
         detalle_nota=_detalle_nota(sub), incidentes=incidentes,
@@ -2880,6 +2922,26 @@ async def admin_curso_post(request: Request, cid: int):
     return redirect(f"/admin/cursos/{cid}", msg="Curso guardado.")
 
 
+def _origen_de(db, assignment):
+    """La instancia de la que sale la propuesta aprobada, o None si la adjunta el estudiante."""
+    return (get_assignment(db, assignment["propuesta_de"])
+            if assignment["pide_propuesta"] and assignment["propuesta_de"] else None)
+
+
+def _origenes(db, cursadas, aid: int | None = None) -> list:
+    """Las instancias de esas cursadas de las que puede salir una propuesta: trabajos abiertos."""
+    ids = [c["id"] for c in cursadas]
+    return db.execute(
+        f"SELECT id, edition_id, name FROM assignments WHERE edition_id IN ({','.join('?' * len(ids))})"
+        " AND tipo = 'abierto' AND id IS NOT ? ORDER BY id", (*ids, aid)).fetchall()
+
+
+def _origen_elegido(db, course, elegido: str, pide_propuesta: int, aid: int | None = None) -> int | None:
+    """Lo que se eligió en «Origen de la propuesta», si es una instancia de esta cursada."""
+    validas = {str(o["id"]): o["id"] for o in _origenes(db, [course], aid)}
+    return validas.get(elegido) if pide_propuesta else None
+
+
 @app.get("/admin/cursos/{cid}/instancias/nueva", response_class=HTMLResponse)
 def admin_instancia_nueva(request: Request, cid: int):
     user, resp = _require(request, *STAFF)
@@ -2889,7 +2951,9 @@ def admin_instancia_nueva(request: Request, cid: int):
         course = get_edition(db, cid)
         if not course or not can_access_edition(db, user, cid):
             return redirect("/admin/cursos")
-    return render(request, "admin_instancia_identidad.html", course=course, assignment=None)
+        origenes = _origenes(db, [course])
+    return render(request, "admin_instancia_identidad.html", course=course, assignment=None,
+                  origenes=origenes)
 
 
 @app.post("/admin/instancias/{aid}/importar")
@@ -2943,13 +3007,15 @@ def admin_instancia_editar(request: Request, aid: int):
         course = get_edition(db, assignment["edition_id"])
         if not can_access_edition(db, user, course["id"]):
             return redirect("/admin/cursos")
-    return render(request, "admin_instancia_identidad.html", course=course, assignment=assignment)
+        origenes = _origenes(db, [course], aid)
+    return render(request, "admin_instancia_identidad.html", course=course, assignment=assignment,
+                  origenes=origenes)
 
 
 @app.post("/admin/instancias/{aid}/editar")
 def admin_instancia_editar_post(
     request: Request, aid: int, name: str = Form(...), tipo: str = Form(""),
-    requiere_revision: str = Form(""), pide_propuesta: str = Form(""),
+    requiere_revision: str = Form(""), pide_propuesta: str = Form(""), propuesta_de: str = Form(""),
     pide_repo: str = Form(""), usa_vision: str = Form(""), en_plataforma: str = Form(""),
     modalidad: str = Form("digital"), fecha_apertura: str = Form(""), fecha_cierre: str = Form(""),
     recordar_n: list[str] = Form([]), recordar_unidad: list[str] = Form([]),
@@ -2980,6 +3046,7 @@ def admin_instancia_editar_post(
         # En el choice la casilla de revisión viaja deshabilitada y no llega marcada.
         revision = 1 if (tipo == "choice" or requiere_revision == "1") else 0
         propuesta = 1 if (tipo == "abierto" and pide_propuesta == "1") else 0
+        origen = _origen_elegido(db, course, propuesta_de, propuesta, aid)
         # El repositorio acompaña a un trabajo, no a un examen escrito ni a un choice.
         repo = 1 if (tipo == "abierto" and pide_repo == "1") else 0
         vision = 1 if usa_vision == "1" else 0
@@ -2990,9 +3057,10 @@ def admin_instancia_editar_post(
         plataforma, aviso_plataforma = _en_plataforma(tipo, en_plataforma, fecha_cierre)
         db.execute(
             "UPDATE assignments SET name = ?, tipo = ?, requiere_revision = ?, pide_propuesta = ?,"
-            " pide_repo = ?, usa_vision = ?, en_plataforma = ?, modalidad = ?, fecha_apertura = ?,"
-            " fecha_cierre = ?, recordar_dias = ?, max_practicas = ?, max_preguntas = ? WHERE id = ?",
-            (name, tipo, revision, propuesta, repo, vision, plataforma, modalidad,
+            " propuesta_de = ?, pide_repo = ?, usa_vision = ?, en_plataforma = ?, modalidad = ?,"
+            " fecha_apertura = ?, fecha_cierre = ?, recordar_dias = ?, max_practicas = ?, max_preguntas = ?"
+            " WHERE id = ?",
+            (name, tipo, revision, propuesta, origen, repo, vision, plataforma, modalidad,
              fecha_apertura.strip(), fecha_cierre.strip(),
              recordatorios.del_formulario(recordar_n, recordar_unidad),
              circ.ajustar(tipo, "practicas", assignment["max_practicas"]),
@@ -3017,7 +3085,7 @@ def admin_instancia_editar_post(
 @app.post("/admin/cursos/{cid}/instancias")
 def admin_instancia_crear(
     request: Request, cid: int, name: str = Form(...), tipo: str = Form("abierto"),
-    requiere_revision: str = Form(""), pide_propuesta: str = Form(""),
+    requiere_revision: str = Form(""), pide_propuesta: str = Form(""), propuesta_de: str = Form(""),
     pide_repo: str = Form(""), usa_vision: str = Form(""), en_plataforma: str = Form(""),
     modalidad: str = Form("digital"), fecha_apertura: str = Form(""), fecha_cierre: str = Form(""),
     recordar_n: list[str] = Form([]), recordar_unidad: list[str] = Form([]),
@@ -3036,16 +3104,17 @@ def admin_instancia_crear(
             return redirect(f"/admin/cursos/{cid}/instancias/nueva", err="La instancia necesita un nombre (ej.: TP1, Parcial, Trabajo Final).")
         if db.execute("SELECT 1 FROM assignments WHERE edition_id = ? AND name = ?", (cid, name)).fetchone():
             return redirect(f"/admin/cursos/{cid}/instancias/nueva", err=f"Ya existe una instancia «{name}» en este curso.")
+        propuesta = 1 if (tipo == "abierto" and pide_propuesta == "1") else 0
         cur = db.execute(
             "INSERT INTO assignments (edition_id, name, tipo, active, requiere_revision,"
-            " pide_propuesta, pide_repo, usa_vision, en_plataforma, modalidad, fecha_apertura,"
+            " pide_propuesta, propuesta_de, pide_repo, usa_vision, en_plataforma, modalidad, fecha_apertura,"
             " fecha_cierre, recordar_dias, max_practicas, max_preguntas, created_at)"
-            " VALUES (?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            " VALUES (?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (cid, name, tipo,
              # el multiple choice siempre pasa por una persona: la casilla viaja
              # deshabilitada desde el formulario y no llega marcada
              1 if (tipo == "choice" or requiere_revision == "1") else 0,
-             1 if (tipo == "abierto" and pide_propuesta == "1") else 0,
+             propuesta, _origen_elegido(db, course, propuesta_de, propuesta),
              1 if (tipo == "abierto" and pide_repo == "1") else 0,
              1 if usa_vision == "1" else 0,
              _en_plataforma(tipo, en_plataforma, fecha_cierre)[0],
@@ -3157,7 +3226,9 @@ DUPLICAR_COPIA = ("name", "tipo", "consigna", "rubrica", "respuestas", "prompt_e
                   "max_practicas", "max_preguntas", "max_integrantes", "requiere_revision",
                   "pide_propuesta", "pide_repo", "usa_vision", "en_plataforma", "modalidad",
                   "nota_aprobacion", "recordar_dias")
-DUPLICAR_NO_COPIA = ("id", "edition_id", "active", "created_at", "fecha_apertura", "fecha_cierre")
+# `propuesta_de` apunta a otra instancia, así que no se copia: se traduce a la copia de esa.
+DUPLICAR_NO_COPIA = ("id", "edition_id", "active", "created_at", "fecha_apertura", "fecha_cierre",
+                     "propuesta_de")
 # Lo mismo para la cursada: viaja el programa, que suele valer varios años y se puede
 # reemplazar en la nueva. El año, la etiqueta, las fechas y el cierre son de la nueva.
 DUPLICAR_CURSADA_COPIA = ("course_id", "programa", "programa_archivo")
@@ -3203,6 +3274,7 @@ async def admin_edicion_duplicar_post(request: Request, cid: int):
 
         activar = 1 if form.get("activar") == "1" else 0
         elegidas = {int(x) for x in form.getlist("instancias")}
+        copias = {}    # la instancia original y su copia
         copiadas = activadas = 0
         columnas = ("edition_id", "active", "created_at") + DUPLICAR_COPIA
         insertar = (f"INSERT INTO assignments ({', '.join(columnas)})"
@@ -3221,6 +3293,7 @@ async def admin_edicion_duplicar_post(request: Request, cid: int):
             nuevo_aid = db.execute(
                 insertar, (nueva, activa, utcnow(), *(a[c] for c in DUPLICAR_COPIA))
             ).lastrowid
+            copias[a["id"]] = nuevo_aid
             for i in items:
                 db.execute(
                     "INSERT INTO assignment_items (assignment_id, orden, enunciado, respuesta, opciones, puntaje)"
@@ -3228,6 +3301,15 @@ async def admin_edicion_duplicar_post(request: Request, cid: int):
                     (nuevo_aid, i["orden"], i["enunciado"], i["respuesta"], i["opciones"], i["puntaje"]),
                 )
             copiadas += 1
+        sin_origen = []
+        for a in edition_assignments(db, cid):
+            if a["id"] not in copias or not a["propuesta_de"]:
+                continue
+            if a["propuesta_de"] in copias:
+                db.execute("UPDATE assignments SET propuesta_de = ? WHERE id = ?",
+                           (copias[a["propuesta_de"]], copias[a["id"]]))
+            else:
+                sin_origen.append(f"«{a['name']}»")
 
         # Quien la crea queda como docente, salvo que sea coordinación eligiendo a otros.
         # Sin esto un docente crearía una cursada que después no puede ver.
@@ -3260,7 +3342,9 @@ async def admin_edicion_duplicar_post(request: Request, cid: int):
         msg=f"Cursada «{origen['materia']} {etiqueta}» creada a partir de {origen['nombre']}, "
             f"{'con ' + ' y '.join(lleva) if lleva else 'sin programa ni instancias'}. Las fechas no"
             " se copian, así que falta cargarlas en la cursada y en cada instancia, igual que el"
-            " listado de estudiantes.",
+            " listado de estudiantes."
+            + (f" En {_enumerar(sin_origen)} la propuesta la va a adjuntar cada estudiante, porque no"
+               " copiaste la instancia de donde salía." if sin_origen else ""),
     )
 
 
@@ -3294,18 +3378,19 @@ def admin_instancia_nueva_global(request: Request, curso: str | None = None):
         return resp
     with get_db() as db:
         cursos = staff_editions(db, user)
+        origenes = _origenes(db, cursos)
     if not cursos:
         return redirect("/admin/instancias", err="No tenés cursos asignados para crear instancias.")
     return render(
         request, "admin_instancia_identidad.html", course=None, assignment=None,
-        cursos=cursos, curso_f=_curso_param(curso),
+        cursos=cursos, curso_f=_curso_param(curso), origenes=origenes,
     )
 
 
 @app.post("/admin/instancias/crear")
 def admin_instancia_crear_global(
     request: Request, curso_id: int = Form(...), name: str = Form(...), tipo: str = Form("abierto"),
-    requiere_revision: str = Form(""), pide_propuesta: str = Form(""),
+    requiere_revision: str = Form(""), pide_propuesta: str = Form(""), propuesta_de: str = Form(""),
     pide_repo: str = Form(""), usa_vision: str = Form(""), en_plataforma: str = Form(""),
     modalidad: str = Form("digital"), fecha_apertura: str = Form(""), fecha_cierre: str = Form(""),
     recordar_n: list[str] = Form([]), recordar_unidad: list[str] = Form([]),
@@ -3324,16 +3409,17 @@ def admin_instancia_crear_global(
             return redirect("/admin/instancias/nueva", err="La instancia necesita un nombre (ej.: TP1, Parcial, Trabajo Final).")
         if db.execute("SELECT 1 FROM assignments WHERE edition_id = ? AND name = ?", (curso_id, name)).fetchone():
             return redirect(f"/admin/instancias/nueva?curso={curso_id}", err=f"Ya existe una instancia «{name}» en ese curso.")
+        propuesta = 1 if (tipo == "abierto" and pide_propuesta == "1") else 0
         cur = db.execute(
             "INSERT INTO assignments (edition_id, name, tipo, active, requiere_revision,"
-            " pide_propuesta, pide_repo, usa_vision, en_plataforma, modalidad, fecha_apertura,"
+            " pide_propuesta, propuesta_de, pide_repo, usa_vision, en_plataforma, modalidad, fecha_apertura,"
             " fecha_cierre, recordar_dias, max_practicas, max_preguntas, created_at)"
-            " VALUES (?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            " VALUES (?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (curso_id, name, tipo,
              # el multiple choice siempre pasa por una persona: la casilla viaja
              # deshabilitada desde el formulario y no llega marcada
              1 if (tipo == "choice" or requiere_revision == "1") else 0,
-             1 if (tipo == "abierto" and pide_propuesta == "1") else 0,
+             propuesta, _origen_elegido(db, course, propuesta_de, propuesta),
              1 if (tipo == "abierto" and pide_repo == "1") else 0,
              1 if usa_vision == "1" else 0,
              _en_plataforma(tipo, en_plataforma, fecha_cierre)[0],
@@ -3419,6 +3505,7 @@ def admin_instancia(request: Request, aid: int, leido: dict | None = None):
         ).fetchone()["n"]
         items = assignment_items(db, aid)
         recordados = recordatorios.enviados(db, assignment)
+        origen = _origen_de(db, assignment)
     with get_db() as db:
         pasos = circ.circuito(db, course, assignment)
     # `leido` es lo que vino de un documento recién subido: se muestra en el formulario
@@ -3430,7 +3517,7 @@ def admin_instancia(request: Request, aid: int, leido: dict | None = None):
             assignment["rubrica"] = leido["rubrica"]
         items = leido["items"] or items
     return render(
-        request, "admin_instancia.html", assignment=assignment, course=course,
+        request, "admin_instancia.html", assignment=assignment, course=course, origen=origen,
         n_entregas=n_entregas, items=items, puntaje_total=items_puntaje_total(items),
         cupos=circ.cupos_de(assignment),
         vinculo_campus=lti.habilitado() and bool(lti_storage.servicios_de_instancia(aid)),
@@ -4303,6 +4390,8 @@ async def admin_papel_registrar(
         if final_activa(db, alumno_id, aid):
             return redirect(volver, err=f"{alumno['full_name']} ya tiene una entrega definitiva en curso.")
         cfg = assignment_cfg(db, curso, assignment)
+        aprobada = next(iter(propuestas_aprobadas(db, alumno_id, assignment)), None)
+        propuesta_text = _con_propuesta(cfg, aprobada)
 
     tele = {}
     try:
@@ -4317,12 +4406,15 @@ async def admin_papel_registrar(
         cur = db.execute(
             "INSERT INTO submissions (user_id, assignment_id, kind, status, original_filename,"
             " work_text, text_chars, truncated, ai_feedback_md, model_used, error, created_at,"
-            " cfg_snapshot, tokens_in, tokens_out, latencia_ms, finish_reason, cargada_por)"
-            " VALUES (?, ?, 'final', 'pendiente', ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            " cfg_snapshot, tokens_in, tokens_out, latencia_ms, finish_reason, cargada_por,"
+            " propuesta_text, propuesta_sid, sin_propuesta)"
+            " VALUES (?, ?, 'final', 'pendiente', ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (alumno_id, aid, f"examen en papel ({fotos_n} foto{'s' if fotos_n != 1 else ''})",
              texto, len(texto), feedback, model, error, utcnow(),
              json.dumps(cfg, ensure_ascii=False), tele.get("tokens_in"), tele.get("tokens_out"),
-             tele.get("latencia_ms"), tele.get("finish_reason"), user["id"]),
+             tele.get("latencia_ms"), tele.get("finish_reason"), user["id"],
+             propuesta_text, aprobada["id"] if aprobada else None,
+             int(bool(assignment["pide_propuesta"] and not propuesta_text))),
         )
         sid = cur.lastrowid
         if token:

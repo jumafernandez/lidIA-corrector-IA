@@ -82,9 +82,24 @@
              {{ 'checked' if editando and assignment.pide_propuesta }} style="width: auto; margin-right: 8px">
       Se corrige contra una propuesta aprobada
       <span class="muted small" id="solo-abierto" hidden>- solo en trabajos abiertos</span>
-      {{ info("El estudiantado adjunta su propuesta ya aprobada junto con el trabajo, y Lidia evalúa la
-      coherencia entre lo que propuso y lo que entregó. Si no la adjunta se le avisa antes de entregar,
-      la corrección se hace igual y la entrega queda marcada.") }}
+      {{ info("Lidia verifica que el trabajo cumpla, como mínimo, con lo que se comprometió en la
+      propuesta, y lo cuenta en un apartado propio de la devolución. Lo que haga de más está bien. La
+      nota sigue saliendo de la rúbrica.") }}
+    </label>
+    {# Con un solo trabajo del que tomarla, viene elegido. Lo que ya se guardó no se toca. #}
+    {% set elegido = assignment.propuesta_de if editando and assignment.pide_propuesta
+                     else (origenes[0].id if origenes|length == 1 else none) %}
+    <label class="sangria">Origen de la propuesta
+      {{ info("Si se entregó en otra instancia de la cursada, Lidia toma la definitiva que ya
+      calificaste, de esa persona o de su grupo, y nadie la vuelve a subir. Lee también tu devolución,
+      para no contar como desvío un cambio que le sugeriste. Quien no tenga una aprobada la puede
+      adjuntar al entregar: si no lo hace se le avisa, la corrección sale igual y la entrega queda
+      marcada.") }}
+      <select name="propuesta_de">
+        {% for o in origenes %}<option value="{{ o.id }}" data-curso="{{ o.edition_id }}" {{ 'selected' if o.id == elegido }}>La definitiva calificada en «{{ o.name }}»</option>
+        {% endfor %}
+        <option value="" {{ 'selected' if elegido not in origenes|map(attribute='id') }}>La adjunta cada estudiante al entregar</option>
+      </select>
     </label>
 
     <label style="font-weight: 400">
@@ -206,6 +221,25 @@ const chkPropuesta = document.getElementById('chk-propuesta');
 const chkRevision = document.getElementById('chk-revision');
 const nota = document.getElementById('solo-abierto');
 
+// De dónde sale la propuesta: se pregunta solo si la casilla está marcada. En el alta general
+// las opciones son las de la cursada elegida, y se rearman porque Safari no sabe esconderlas.
+const selOrigen = document.querySelector('select[name="propuesta_de"]');
+const selCurso = document.querySelector('select[name="curso_id"]');
+const origenes = [...selOrigen.options];
+function seguirPropuesta() {
+  selOrigen.closest('label').hidden = !chkPropuesta.checked;
+}
+function origenesDelCurso() {
+  const suyas = origenes.filter(o => !o.value || o.dataset.curso === selCurso.value);
+  selOrigen.replaceChildren(...suyas);
+  selOrigen.value = suyas.length === 2 ? suyas[0].value : '';
+}
+chkPropuesta.addEventListener('change', seguirPropuesta);
+if (selCurso) {
+  selCurso.addEventListener('change', origenesDelCurso);
+  origenesDelCurso();
+}
+
 function tipoElegido() {
   const m = [...tipos].find(r => r.checked);
   return m ? m.value : 'abierto';
@@ -218,6 +252,7 @@ function seguirTipo() {
   if (!abierto) chkPropuesta.checked = false;
   nota.hidden = abierto;
   chkPropuesta.closest('label').style.opacity = abierto ? '' : '.55';
+  seguirPropuesta();
 
   chkRepo.disabled = !abierto;
   if (!abierto) chkRepo.checked = false;

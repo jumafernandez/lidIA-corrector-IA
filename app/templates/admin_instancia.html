@@ -19,6 +19,12 @@
   {%- elif not recordados %}, sin recordatorio{% endif %}
   {%- if recordados %}, ya enviado a {{ recordados }} persona{{ 's' if recordados != 1 }}{% endif %}{% endif %}
   {% else %}- sin fechas de apertura ni cierre{% endif %}</p>
+{% if assignment.pide_propuesta %}
+<p class="muted">Se corrige contra {% if origen %}la propuesta calificada en
+  <a href="{{ base }}/admin/instancias/{{ origen.id }}">{{ origen.name }}</a>: nadie la vuelve a subir
+  {%- else %}la propuesta que adjunta cada estudiante al entregar{% endif %}
+  (<a href="{{ base }}/admin/instancias/{{ assignment.id }}/editar">cambiar</a>).</p>
+{% endif %}
 
 <section class="card carga-modelo">
   <div class="row-between">
